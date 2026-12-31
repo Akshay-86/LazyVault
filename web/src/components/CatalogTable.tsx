@@ -339,10 +339,10 @@ export const CatalogTable: React.FC<CatalogTableProps> = ({ files, vaultId, onRe
   return (
     <section
       aria-label="Vault file catalog"
-      className="bg-surface-low rounded-[28px] border border-outline-variant/45 transition-colors duration-200 ease-m3-effects"
+      className="bg-surface-low/85 backdrop-blur-md rounded-[28px] border border-outline-variant/45 transition-colors duration-200 ease-m3-effects"
     >
       {/* Top Header & Metadata Pills */}
-      <div className="p-4 sm:p-5 bg-surface-container/70 rounded-t-[28px] border-b border-outline-variant/35 space-y-4">
+      <div className="p-4 sm:p-5 bg-surface-container/65 rounded-t-[28px] border-b border-outline-variant/35 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
             <h2 className="m3-title-large text-on-surface">Vault Files</h2>
@@ -423,7 +423,7 @@ export const CatalogTable: React.FC<CatalogTableProps> = ({ files, vaultId, onRe
         <div
           role="group"
           aria-label="Filter files by category"
-          className="flex items-center gap-2 overflow-x-auto pb-0.5 -mx-1 px-1 sm:flex-wrap sm:overflow-visible"
+          className="flex items-center gap-2 overflow-x-auto pb-0.5 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:overflow-visible"
         >
           {chipItems.map((chip) => (
             <M3FilterChip
@@ -488,7 +488,7 @@ export const CatalogTable: React.FC<CatalogTableProps> = ({ files, vaultId, onRe
 
       {/* Content Area */}
       {filteredFiles.length === 0 ? (
-        <div className="py-16 px-6 text-center flex flex-col items-center justify-center gap-4">
+        <div className="py-16 px-6 text-center flex flex-col items-center justify-center gap-4 animate-m3-view-swap">
           <M3ShapeBadge
             shape="cookie-12"
             tone="secondary"
@@ -521,32 +521,41 @@ export const CatalogTable: React.FC<CatalogTableProps> = ({ files, vaultId, onRe
         </div>
       ) : viewMode === 'grid' ? (
         /* ================= BENTO GRID VIEW ================= */
-        <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        <div
+          key="catalog-grid"
+          className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 animate-m3-view-swap"
+        >
           {filteredFiles.map((file, idx) => {
             const meta = getFileVisualMeta(file.name);
             const isLarge = (file.size || 0) >= LARGE_FILE_THRESHOLD;
             const rowKey = `${file.path || file.name}-${file.sha256 || idx}`;
             const isHashCopied = Boolean(file.sha256 && copiedHash === file.sha256);
+            const stagger = idx < 10;
 
             return (
               <article
                 key={rowKey}
-                className="group relative flex flex-col justify-between gap-4 p-4 rounded-[24px] bg-surface-container/75 hover:bg-surface-high border border-outline-variant/35 hover:border-outline-variant/70 transition-[background-color,border-color,border-radius,transform] duration-[320ms] ease-m3-spatial min-w-0"
+                style={stagger ? { animationDelay: `${idx * 28}ms` } : undefined}
+                className={`group relative focus-within:z-20 flex flex-col justify-between gap-4 p-4 rounded-[24px] bg-surface-container/75 hover:bg-surface-high/90 border border-outline-variant/35 hover:border-outline-variant/70 hover:shadow-m3-pill transition-[background-color,border-color,box-shadow] duration-200 ease-m3-effects min-w-0 ${
+                  stagger ? 'animate-m3-item-enter' : ''
+                }`}
               >
                 <div className="space-y-3 min-w-0">
                   <div className="flex items-start justify-between gap-3">
-                    <M3ShapeBadge
-                      shape={meta.shape}
-                      morphTo={meta.morphTo}
-                      tone={meta.tone}
-                      size="md"
-                      interactive
-                    >
-                      {meta.icon}
-                    </M3ShapeBadge>
+                    <span className="inline-flex shrink-0 transition-transform duration-[320ms] ease-m3-spatial group-hover:scale-105 group-hover:-rotate-3">
+                      <M3ShapeBadge
+                        shape={meta.shape}
+                        morphTo={meta.morphTo}
+                        tone={meta.tone}
+                        size="md"
+                        interactive
+                      >
+                        {meta.icon}
+                      </M3ShapeBadge>
+                    </span>
 
                     <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
-                      <span className="px-2.5 py-0.5 rounded-full bg-surface-highest text-on-surface-variant m3-label-small tabular-nums">
+                      <span className="px-2.5 py-0.5 rounded-full bg-surface-highest/90 group-hover:bg-primary-container/70 group-hover:text-on-primary-container text-on-surface-variant m3-label-small tabular-nums transition-colors duration-200">
                         {meta.typeLabel}
                       </span>
                       {isLarge && (
@@ -631,7 +640,7 @@ export const CatalogTable: React.FC<CatalogTableProps> = ({ files, vaultId, onRe
         </div>
       ) : (
         /* ================= TABLE VIEW (Desktop) + STACKED CARDS (Mobile 375px) ================= */
-        <>
+        <div key="catalog-table" className="animate-m3-view-swap">
           {/* Mobile Stacked Tonal Cards (< md) */}
           <div className="md:hidden p-3.5 space-y-3">
             {filteredFiles.map((file, idx) => {
@@ -639,11 +648,15 @@ export const CatalogTable: React.FC<CatalogTableProps> = ({ files, vaultId, onRe
               const isLarge = (file.size || 0) >= LARGE_FILE_THRESHOLD;
               const rowKey = `${file.path || file.name}-${file.sha256 || idx}-m`;
               const isHashCopied = Boolean(file.sha256 && copiedHash === file.sha256);
+              const stagger = idx < 10;
 
               return (
                 <article
                   key={rowKey}
-                  className="p-4 rounded-[22px] bg-surface-container/75 border border-outline-variant/35 space-y-3 min-w-0"
+                  style={stagger ? { animationDelay: `${idx * 28}ms` } : undefined}
+                  className={`relative focus-within:z-20 p-4 rounded-[22px] bg-surface-container/75 border border-outline-variant/35 space-y-3 min-w-0 ${
+                    stagger ? 'animate-m3-item-enter' : ''
+                  }`}
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     <M3ShapeBadge
@@ -715,7 +728,7 @@ export const CatalogTable: React.FC<CatalogTableProps> = ({ files, vaultId, onRe
           <div className="hidden md:block pb-2 overflow-visible">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-outline-variant/35 bg-surface-container/40 text-on-surface-variant m3-label-medium">
+                <tr className="border-b border-outline-variant/35 bg-surface-container/45 text-on-surface-variant m3-label-medium">
                   <th className="py-3.5 pl-5 pr-3">File</th>
                   <th className="py-3.5 px-3 hidden xl:table-cell">Path</th>
                   <th className="py-3.5 px-3 whitespace-nowrap">Size</th>
@@ -732,25 +745,31 @@ export const CatalogTable: React.FC<CatalogTableProps> = ({ files, vaultId, onRe
                   const isLarge = (file.size || 0) >= LARGE_FILE_THRESHOLD;
                   const rowKey = `${file.path || file.name}-${file.sha256 || idx}`;
                   const isHashCopied = Boolean(file.sha256 && copiedHash === file.sha256);
+                  const stagger = idx < 10;
 
                   return (
                     <tr
                       key={rowKey}
-                      className="group hover:bg-surface-container/75 transition-colors duration-200 ease-m3-effects"
+                      style={stagger ? { animationDelay: `${idx * 24}ms` } : undefined}
+                      className={`group relative focus-within:z-20 hover:bg-surface-container/70 transition-colors duration-200 ease-m3-effects ${
+                        stagger ? 'animate-m3-item-enter' : ''
+                      }`}
                     >
                       {/* File Name + Organic Badge */}
                       <td className="py-3.5 pl-5 pr-3 max-w-[260px]">
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <M3ShapeBadge
-                            shape={meta.shape}
-                            morphTo={meta.morphTo}
-                            tone={meta.tone}
-                            size="md"
-                            interactive
-                            className="shrink-0"
-                          >
-                            {meta.icon}
-                          </M3ShapeBadge>
+                          <span className="inline-flex shrink-0 transition-transform duration-[280ms] ease-m3-spatial group-hover:scale-105">
+                            <M3ShapeBadge
+                              shape={meta.shape}
+                              morphTo={meta.morphTo}
+                              tone={meta.tone}
+                              size="md"
+                              interactive
+                              className="shrink-0"
+                            >
+                              {meta.icon}
+                            </M3ShapeBadge>
+                          </span>
                           <div className="min-w-0">
                             <div
                               className="m3-title-small text-on-surface truncate"
@@ -842,12 +861,12 @@ export const CatalogTable: React.FC<CatalogTableProps> = ({ files, vaultId, onRe
               </tbody>
             </table>
           </div>
-        </>
+        </div>
       )}
 
       {/* Subtle Bottom Tonal Footer Strip */}
       {filteredFiles.length > 0 && (
-        <div className="px-5 py-3 rounded-b-[28px] bg-surface-container/40 border-t border-outline-variant/25 flex flex-wrap items-center justify-between gap-2 m3-body-small text-on-surface-variant">
+        <div className="px-5 py-3 rounded-b-[28px] bg-surface-container/45 border-t border-outline-variant/25 flex flex-wrap items-center justify-between gap-2 m3-body-small text-on-surface-variant">
           <span className="tabular-nums">
             Showing <strong className="text-on-surface font-semibold">{filteredFiles.length}</strong> of{' '}
             <strong className="text-on-surface font-semibold">{files.length}</strong> indexed items

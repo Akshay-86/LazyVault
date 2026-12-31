@@ -31,6 +31,8 @@ interface TransferModalProps {
 }
 
 const TERMINAL_STATUSES: RequestStatus[] = ['COMPLETED', 'REJECTED', 'EXPIRED', 'CANCELLED', 'FAILED'];
+const RELAY_CHUNK_FETCH_CONCURRENCY = 6;
+const OBJECT_URL_REVOKE_MS = 60_000;
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0 || isNaN(bytes)) return '0 B';
@@ -38,6 +40,51 @@ function formatBytes(bytes: number): string {
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(i === 0 ? 0 : 2))} ${sizes[i]}`;
+}
+
+function decodeBase64Strict(b64: string, label: string): Uint8Array {
+  if (typeof b64 !== 'string' || b64.trim().length === 0) {
+    throw new Error(`Invalid or empty ${label} encoding.`);
+  }
+  try {
+    const binaryStr = atob(b64.trim());
+    const len = binaryStr.length;
+    const u8 = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      u8[i] = binaryStr.charCodeAt(i);
+    }
+    return u8;
+  } catch {
+    throw new Error(`Malformed base64 data for ${label}.`);
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError');
+}
+
+function isTerminal(status: RequestStatus): boolean {
+  return TERMINAL_STATUSES.includes(status);
+}
+
+function triggerBrowserDownload(blob: Blob, filename: string): void {
+  const dlUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = dlUrl;
+  a.download = filename || 'download';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    try {
+      if (document.body.contains(a)) document.body.removeChild(a);
+    } catch {}
+  }, 1000);
+  // Keep ObjectURL alive generously so slow browsers / large files never cancel mid-save
+  setTimeout(() => {
+    try {
+      URL.revokeObjectURL(dlUrl);
+    } catch {}
+  }, OBJECT_URL_REVOKE_MS);
 }
 
 export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, vaultId, onClose }) => {
@@ -50,38 +97,57 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
   const [isIntegrityVerified, setIsIntegrityVerified] = useState<boolean>(false);
   const [verifiedSha256, setVerifiedSha256] = useState<string | null>(null);
   const [transportMode, setTransportMode] = useState<'pending' | 'webrtc' | 'relay'>('pending');
+  const [relayPurged, setRelayPurged] = useState<boolean>(false);
   const [copiedSha, setCopiedSha] = useState<boolean>(false);
   const [retryCount, setRetryCount] = useState<number>(0);
 
+  const statusRef = useRef<RequestStatus>('WAITING_FOR_APPROVAL');
+  const requestIdRef = useRef<string | null>(null);
+  const transportModeRef = useRef<'pending' | 'webrtc' | 'relay'>('pending');
   const receiverRef = useRef<WebRTCReceiver | null>(null);
   const expiresAtRef = useRef<number | null>(null);
   const initialTtlRef = useRef<number>(60);
-  const pollTimerRef = useRef<any>(null);
-  const countdownIntervalRef = useRef<any>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDownloadingRef = useRef<boolean>(false);
+  const webrtcFailedRef = useRef<boolean>(false);
+  const webrtcCompletedRef = useRef<boolean>(false);
+  const remoteWebRtcCompletedRef = useRef<boolean>(false);
   const firestoreUnsubRef = useRef<Unsubscribe | null>(null);
+  const sseRef = useRef<EventSource | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const sessionIdRef = useRef<number>(0);
 
-  const handleClose = useCallback(() => {
-    sessionIdRef.current += 1;
-    if (status === 'WAITING_FOR_APPROVAL' && requestId && vaultId && db) {
-      updateDoc(doc(db, 'vaults', vaultId, 'requests', requestId), {
-        status: 'CANCELLED',
-        updatedAt: Date.now(),
-      }).catch(console.warn);
-    }
-    if (receiverRef.current) {
-      receiverRef.current.close();
-      receiverRef.current = null;
-    }
-    onClose();
-  }, [status, requestId, vaultId, onClose]);
+  const setStatusSynced = useCallback((next: RequestStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
 
-  const handleRetry = useCallback(() => {
-    sessionIdRef.current += 1;
+  const setRequestIdSynced = useCallback((next: string | null) => {
+    requestIdRef.current = next;
+    setRequestId(next);
+  }, []);
+
+  const setTransportModeSynced = useCallback((next: 'pending' | 'webrtc' | 'relay') => {
+    transportModeRef.current = next;
+    setTransportMode(next);
+  }, []);
+
+  const teardownActiveSession = useCallback(() => {
     if (firestoreUnsubRef.current) {
-      firestoreUnsubRef.current();
+      try {
+        firestoreUnsubRef.current();
+      } catch {}
       firestoreUnsubRef.current = null;
+    }
+    if (sseRef.current) {
+      sseRef.current.onmessage = null;
+      sseRef.current.onerror = null;
+      try {
+        sseRef.current.close();
+      } catch {}
+      sseRef.current = null;
     }
     if (pollTimerRef.current) {
       clearTimeout(pollTimerRef.current);
@@ -91,33 +157,92 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
       clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
     }
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
     if (receiverRef.current) {
       receiverRef.current.close();
       receiverRef.current = null;
     }
+  }, []);
+
+  const cancelFirestoreRequestIfPending = useCallback(
+    (targetRequestId: string | null) => {
+      if (targetRequestId && vaultId && db) {
+        updateDoc(doc(db, 'vaults', vaultId, 'requests', targetRequestId), {
+          status: 'CANCELLED',
+          updatedAt: Date.now(),
+        }).catch(console.warn);
+      }
+    },
+    [vaultId]
+  );
+
+  const handleClose = useCallback(() => {
+    const liveStatus = statusRef.current;
+    const liveReqId = requestIdRef.current;
+    sessionIdRef.current += 1;
+
+    // Only cancel requests still awaiting approval; never overwrite APPROVED/COMPLETED/terminal docs
+    if (liveStatus === 'WAITING_FOR_APPROVAL') {
+      cancelFirestoreRequestIfPending(liveReqId);
+    }
+
+    teardownActiveSession();
+    onClose();
+  }, [cancelFirestoreRequestIfPending, teardownActiveSession, onClose]);
+
+  const handleRetry = useCallback(() => {
+    sessionIdRef.current += 1;
+    teardownActiveSession();
+
     isDownloadingRef.current = false;
+    webrtcFailedRef.current = false;
+    webrtcCompletedRef.current = false;
+    remoteWebRtcCompletedRef.current = false;
     expiresAtRef.current = null;
     initialTtlRef.current = 60;
-    setRequestId(null);
-    setStatus('WAITING_FOR_APPROVAL');
+
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+
+    setRequestIdSynced(null);
+    setStatusSynced('WAITING_FOR_APPROVAL');
     setTimeRemainingSec(60);
     setErrorMessage(null);
     setTransferProgress(null);
     setIsIntegrityVerified(false);
     setVerifiedSha256(null);
-    setTransportMode('pending');
+    setTransportModeSynced('pending');
+    setRelayPurged(false);
     setCopiedSha(false);
     setRetryCount((c) => c + 1);
-  }, []);
+  }, [teardownActiveSession, setRequestIdSynced, setStatusSynced, setTransportModeSynced]);
 
   const handleCopyVerifiedHash = async () => {
     if (!verifiedSha256) return;
     const ok = await copyToClipboard(verifiedSha256);
     if (ok) {
       setCopiedSha(true);
-      setTimeout(() => setCopiedSha(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedSha(false);
+      }, 2000);
     }
   };
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Keyboard accessibility: Escape to close
   useEffect(() => {
@@ -131,268 +256,358 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
   }, [handleClose]);
 
   // Zero-Trust Ephemeral Relay Download & Decryption
-  const executeRelayDownload = useCallback(async (reqId: string, meta?: any, activeSession?: number) => {
-    if (isDownloadingRef.current) return;
-    isDownloadingRef.current = true;
-    const isStale = () => activeSession !== undefined && activeSession !== sessionIdRef.current;
+  const executeRelayDownload = useCallback(
+    async (reqId: string, meta?: any, activeSession?: number) => {
+      if (isDownloadingRef.current) return;
+      isDownloadingRef.current = true;
+      const isStale = () => activeSession !== undefined && activeSession !== sessionIdRef.current;
 
-    try {
-      if (isStale()) return;
-      setTransportMode('relay');
-      setStatus('TRANSFERRING');
-      setTransferProgress({
-        bytesReceived: 0,
-        totalBytes: file.size,
-        progressPercent: 35,
-        speedMBps: 0,
-        speedMbps: 0,
-        statusText: 'Retrieving ephemeral AES-256-GCM lease metadata...',
-      });
+      // Ensure any leftover WebRTC peer connection is torn down cleanly
+      if (receiverRef.current) {
+        receiverRef.current.close();
+        receiverRef.current = null;
+      }
 
-      let relayMeta = meta;
-      if (!relayMeta && backendUrl) {
-        const res = await fetch(`${backendUrl}/api/v1/request-file/${reqId}`);
-        if (res.ok) {
+      if (!abortControllerRef.current || abortControllerRef.current.signal.aborted) {
+        abortControllerRef.current = new AbortController();
+      }
+      const signal = abortControllerRef.current.signal;
+      let usedFirestoreChunks = false;
+      let firestoreChunkCount = 0;
+
+      try {
+        if (isStale() || signal.aborted) return;
+        setTransportModeSynced('relay');
+        setStatusSynced('TRANSFERRING');
+        setTransferProgress({
+          bytesReceived: 0,
+          totalBytes: file.size,
+          progressPercent: 35,
+          speedMBps: 0,
+          speedMbps: 0,
+          statusText: 'Retrieving ephemeral AES-256-GCM lease metadata...',
+        });
+
+        let relayMeta = meta;
+        if (!relayMeta && backendUrl) {
+          const res = await fetch(`${backendUrl}/api/v1/request-file/${reqId}`, { signal });
+          if (!res.ok) {
+            throw new Error(
+              res.status === 404 || res.status === 410
+                ? 'Encrypted relay lease expired or was already purged (single-use).'
+                : `Relay metadata request failed (HTTP ${res.status}).`
+            );
+          }
           const data = await res.json();
           relayMeta = data.relay_metadata || data.relayMetadata;
         }
-      }
 
-      if (!relayMeta || !relayMeta.encryptionKeyB64 || !relayMeta.ivB64) {
-        throw new Error('Encrypted relay metadata incomplete or not ready.');
-      }
+        if (!relayMeta || !relayMeta.encryptionKeyB64 || !relayMeta.ivB64) {
+          throw new Error('Encrypted relay metadata incomplete or not ready.');
+        }
 
-      const hasSubtleCrypto = typeof window !== 'undefined' && !!(window.crypto && window.crypto.subtle);
-      let plaintextBuffer: ArrayBuffer;
+        const hasSubtleCrypto = typeof window !== 'undefined' && !!(window.crypto && window.crypto.subtle);
+        let plaintextBuffer: ArrayBuffer;
 
-      if (hasSubtleCrypto) {
-        // Secure context (HTTPS or localhost): decrypt directly in browser memory via Web Crypto
-        if (isStale()) return;
-        setTransferProgress({
-          bytesReceived: 0,
-          totalBytes: file.size,
-          progressPercent: 55,
-          speedMBps: 0,
-          speedMbps: 0,
-          statusText: 'Streaming encrypted ciphertext from zero-trust relay...',
-        });
-
-        let cipherBuffer: ArrayBuffer | null = null;
-        let lastErr: any = null;
-
-        // 1. Download Serverless Encrypted Chunks from Firestore (Zero-Trust, Serverless)
-        if (relayMeta.chunkCount && vaultId && db) {
-          if (isStale()) return;
+        if (hasSubtleCrypto) {
+          // Secure context (HTTPS or localhost): decrypt directly in browser memory via Web Crypto
+          if (isStale() || signal.aborted) return;
           setTransferProgress({
             bytesReceived: 0,
             totalBytes: file.size,
-            progressPercent: 50,
+            progressPercent: 45,
             speedMBps: 0,
             speedMbps: 0,
-            statusText: `Downloading ${relayMeta.chunkCount} encrypted chunks from cloud relay...`,
+            statusText: 'Streaming encrypted ciphertext from zero-trust relay...',
           });
-          try {
-            const chunkPromises = [];
-            for (let i = 0; i < relayMeta.chunkCount; i++) {
-              chunkPromises.push(getDoc(doc(db, 'vaults', vaultId, 'requests', reqId, 'chunks', `${i}`)));
-            }
-            const chunkDocs = await Promise.all(chunkPromises);
-            const byteArrays: Uint8Array[] = [];
-            let totalLen = 0;
-            for (const cDoc of chunkDocs) {
-              if (!cDoc.exists()) throw new Error(`Missing chunk document ${cDoc.id} in Firestore`);
-              const b64 = cDoc.data()?.data;
-              if (!b64) throw new Error(`Empty chunk payload in document ${cDoc.id}`);
-              const binaryStr = atob(b64);
-              const len = binaryStr.length;
-              const u8 = new Uint8Array(len);
-              for (let k = 0; k < len; k++) {
-                u8[k] = binaryStr.charCodeAt(k);
-              }
-              byteArrays.push(u8);
-              totalLen += len;
-            }
-            const combined = new Uint8Array(totalLen);
-            let offset = 0;
-            for (const ba of byteArrays) {
-              combined.set(ba, offset);
-              offset += ba.length;
-            }
-            cipherBuffer = combined.buffer;
 
-            // Zero-Trust cleanup: asynchronously delete chunks from Firestore
-            setTimeout(() => {
-              for (let i = 0; i < relayMeta.chunkCount; i++) {
-                deleteDoc(doc(db, 'vaults', vaultId, 'requests', reqId, 'chunks', `${i}`)).catch(() => {});
-              }
-            }, 5000);
-          } catch (chunkErr: any) {
-            console.warn('[TransferModal] Firestore chunk download error:', chunkErr);
-            lastErr = chunkErr;
-          }
-        }
+          let cipherBuffer: ArrayBuffer | null = null;
+          let lastErr: Error | null = null;
 
-        // 2. Fall back to REST relay endpoints if cipherBuffer not yet retrieved
-        if (!cipherBuffer && backendUrl) {
-          const endpoints = [
-            relayMeta.downloadUrl,
-            `${backendUrl}/api/v1/relay/download/${reqId}`,
-            `${backendUrl}/api/v1/relay/${reqId}/download`,
-          ].filter(Boolean) as string[];
-
-          for (const ep of endpoints) {
+          // 1. Download Serverless Encrypted Chunks from Firestore in bounded batches
+          const expectedChunkCount = Number(relayMeta.chunkCount || 0);
+          if (expectedChunkCount > 0 && vaultId && db) {
             try {
-              const resp = await fetch(ep);
+              const byteArrays: Uint8Array[] = new Array(expectedChunkCount);
+              let totalLen = 0;
+              let downloadedChunks = 0;
+
+              for (let start = 0; start < expectedChunkCount; start += RELAY_CHUNK_FETCH_CONCURRENCY) {
+                if (isStale() || signal.aborted) return;
+                const end = Math.min(expectedChunkCount, start + RELAY_CHUNK_FETCH_CONCURRENCY);
+                const batchPromises: Promise<{ idx: number; bytes: Uint8Array }>[] = [];
+
+                for (let idx = start; idx < end; idx++) {
+                  const chunkIdx = idx;
+                  batchPromises.push(
+                    getDoc(doc(db, 'vaults', vaultId, 'requests', reqId, 'chunks', `${chunkIdx}`)).then((cDoc) => {
+                      if (!cDoc.exists()) {
+                        throw new Error(`Missing encrypted chunk ${chunkIdx} (may have been purged).`);
+                      }
+                      const b64 = cDoc.data()?.data;
+                      if (typeof b64 !== 'string' || !b64) {
+                        throw new Error(`Empty encrypted chunk payload at index ${chunkIdx}.`);
+                      }
+                      return { idx: chunkIdx, bytes: decodeBase64Strict(b64, `chunk ${chunkIdx}`) };
+                    })
+                  );
+                }
+
+                const batchResults = await Promise.all(batchPromises);
+                for (const item of batchResults) {
+                  byteArrays[item.idx] = item.bytes;
+                  totalLen += item.bytes.byteLength;
+                  downloadedChunks += 1;
+                }
+
+                if (isStale() || signal.aborted) return;
+                const dlPercent = 45 + Math.round((downloadedChunks / expectedChunkCount) * 30);
+                setTransferProgress({
+                  bytesReceived: totalLen,
+                  totalBytes: file.size || totalLen,
+                  progressPercent: dlPercent,
+                  speedMBps: 0,
+                  speedMbps: 0,
+                  statusText: `Downloading encrypted chunks (${downloadedChunks}/${expectedChunkCount})...`,
+                });
+              }
+
+              const combined = new Uint8Array(totalLen);
+              let offset = 0;
+              for (let i = 0; i < expectedChunkCount; i++) {
+                combined.set(byteArrays[i], offset);
+                offset += byteArrays[i].byteLength;
+              }
+              cipherBuffer = combined.buffer;
+              usedFirestoreChunks = true;
+              firestoreChunkCount = expectedChunkCount;
+            } catch (chunkErr: any) {
+              if (isAbortError(chunkErr) || isStale() || signal.aborted) return;
+              console.warn('[TransferModal] Firestore chunk download error:', chunkErr);
+              lastErr = chunkErr instanceof Error ? chunkErr : new Error(String(chunkErr));
+            }
+          }
+
+          // 2. Fall back to REST relay endpoints if cipherBuffer not yet retrieved
+          if (!cipherBuffer && backendUrl) {
+            const endpoints = [
+              relayMeta.downloadUrl,
+              `${backendUrl}/api/v1/relay/download/${reqId}`,
+              `${backendUrl}/api/v1/relay/${reqId}/download`,
+            ].filter(Boolean) as string[];
+
+            for (const ep of endpoints) {
+              if (isStale() || signal.aborted) return;
+              try {
+                const resp = await fetch(ep, { signal });
+                if (resp.ok) {
+                  cipherBuffer = await resp.arrayBuffer();
+                  break;
+                }
+                lastErr = new Error(
+                  resp.status === 404 || resp.status === 410
+                    ? 'Encrypted relay payload expired or was already purged (single-use).'
+                    : `Relay download returned HTTP ${resp.status}.`
+                );
+              } catch (e: any) {
+                if (isAbortError(e) || isStale() || signal.aborted) return;
+                lastErr = e instanceof Error ? e : new Error(String(e));
+              }
+            }
+          }
+
+          if (!cipherBuffer) {
+            throw new Error(lastErr?.message || 'Failed to download encrypted blob from relay.');
+          }
+
+          if (cipherBuffer.byteLength < 16) {
+            throw new Error('Encrypted relay payload is truncated (missing 128-bit GCM auth tag).');
+          }
+
+          if (isStale() || signal.aborted) return;
+          setTransferProgress({
+            bytesReceived: cipherBuffer.byteLength,
+            totalBytes: file.size || cipherBuffer.byteLength,
+            progressPercent: 80,
+            speedMBps: 0,
+            speedMbps: 0,
+            statusText: 'Decrypting ciphertext with ephemeral single-use AES-256-GCM key...',
+          });
+
+          const keyBytes = decodeBase64Strict(relayMeta.encryptionKeyB64, 'encryption key');
+          if (keyBytes.byteLength !== 32) {
+            throw new Error(`Invalid AES-256 key length (${keyBytes.byteLength} bytes; expected 32).`);
+          }
+
+          const ivBytes = decodeBase64Strict(relayMeta.ivB64, 'IV');
+          if (ivBytes.byteLength < 12) {
+            throw new Error(`Invalid AES-GCM IV length (${ivBytes.byteLength} bytes; expected ≥12).`);
+          }
+
+          // Cross-check optional explicit authTagB64 against ciphertext tail
+          if (typeof relayMeta.authTagB64 === 'string' && relayMeta.authTagB64.trim().length > 0) {
+            const expectedTag = decodeBase64Strict(relayMeta.authTagB64, 'GCM auth tag');
+            if (expectedTag.byteLength !== 16) {
+              throw new Error(`Invalid AES-GCM auth tag length (${expectedTag.byteLength} bytes; expected 16).`);
+            }
+            const actualTag = new Uint8Array(cipherBuffer, cipherBuffer.byteLength - 16, 16);
+            for (let i = 0; i < 16; i++) {
+              if (actualTag[i] !== expectedTag[i]) {
+                throw new Error('AES-256-GCM authentication tag mismatch before decryption.');
+              }
+            }
+          }
+
+          const cryptoKey = await window.crypto.subtle.importKey(
+            'raw',
+            keyBytes as BufferSource,
+            { name: 'AES-GCM' },
+            false,
+            ['decrypt']
+          );
+
+          try {
+            plaintextBuffer = await window.crypto.subtle.decrypt(
+              {
+                name: 'AES-GCM',
+                iv: ivBytes as BufferSource,
+                tagLength: 128,
+              },
+              cryptoKey,
+              cipherBuffer
+            );
+          } catch (decErr: any) {
+            const detail = decErr?.message ? `: ${decErr.message}` : '';
+            throw new Error(`AES-256-GCM tag verification or decryption failed${detail}`);
+          } finally {
+            // Best-effort zeroize key/IV byte copies in JS memory
+            keyBytes.fill(0);
+            ivBytes.fill(0);
+          }
+        } else {
+          // Non-secure HTTP LAN IP context where Web Crypto is blocked by browser security
+          if (!backendUrl) {
+            throw new Error(
+              'Relay decryption requires a secure context (HTTPS/localhost) or a configured backend relay.'
+            );
+          }
+
+          if (isStale() || signal.aborted) return;
+          setTransferProgress({
+            bytesReceived: 0,
+            totalBytes: file.size,
+            progressPercent: 60,
+            speedMBps: 0,
+            speedMbps: 0,
+            statusText: 'Streaming payload via ephemeral single-use lease decryptor...',
+          });
+
+          const decryptedEndpoints = [
+            `${backendUrl}/api/v1/relay/download-decrypted/${reqId}`,
+            `${backendUrl}/api/v1/relay/${reqId}/download-decrypted`,
+          ];
+
+          let fetchedBuffer: ArrayBuffer | null = null;
+          let lastErr: Error | null = null;
+
+          for (const ep of decryptedEndpoints) {
+            if (isStale() || signal.aborted) return;
+            try {
+              const resp = await fetch(ep, { signal });
               if (resp.ok) {
-                cipherBuffer = await resp.arrayBuffer();
+                fetchedBuffer = await resp.arrayBuffer();
                 break;
               }
-            } catch (e) {
-              lastErr = e;
+              lastErr = new Error(
+                resp.status === 404 || resp.status === 410
+                  ? 'Encrypted relay payload expired or was already purged (single-use).'
+                  : `Relay decrypt endpoint returned HTTP ${resp.status}.`
+              );
+            } catch (e: any) {
+              if (isAbortError(e) || isStale() || signal.aborted) return;
+              lastErr = e instanceof Error ? e : new Error(String(e));
             }
           }
-        }
 
-        if (!cipherBuffer) {
-          throw new Error(lastErr?.message || 'Failed to download encrypted blob from relay');
-        }
-
-        if (isStale()) return;
-        setTransferProgress({
-          bytesReceived: cipherBuffer.byteLength,
-          totalBytes: file.size,
-          progressPercent: 75,
-          speedMBps: 0,
-          speedMbps: 0,
-          statusText: 'Decrypting ciphertext with ephemeral single-use AES-256-GCM key...',
-        });
-
-        const keyBytes = Uint8Array.from(atob(relayMeta.encryptionKeyB64), (c) => c.charCodeAt(0));
-        const ivBytes = Uint8Array.from(atob(relayMeta.ivB64), (c) => c.charCodeAt(0));
-
-        const cryptoKey = await window.crypto.subtle.importKey(
-          'raw',
-          keyBytes,
-          { name: 'AES-GCM' },
-          false,
-          ['decrypt']
-        );
-
-        try {
-          plaintextBuffer = await window.crypto.subtle.decrypt(
-            {
-              name: 'AES-GCM',
-              iv: ivBytes,
-              tagLength: 128,
-            },
-            cryptoKey,
-            cipherBuffer
-          );
-        } catch (decErr: any) {
-          throw new Error('AES-256-GCM tag verification or decryption failed: ' + decErr.message);
-        }
-      } else {
-        // Non-secure HTTP LAN IP context where Web Crypto is blocked by browser security
-        if (!backendUrl) {
-          throw new Error('Relay decryption requires a secure context (HTTPS/localhost) or a configured backend relay.');
-        }
-
-        if (isStale()) return;
-        setTransferProgress({
-          bytesReceived: 0,
-          totalBytes: file.size,
-          progressPercent: 60,
-          speedMBps: 0,
-          speedMbps: 0,
-          statusText: 'Streaming payload via ephemeral single-use lease decryptor...',
-        });
-
-        const decryptedEndpoints = [
-          `${backendUrl}/api/v1/relay/download-decrypted/${reqId}`,
-          `${backendUrl}/api/v1/relay/${reqId}/download-decrypted`,
-        ];
-
-        let fetchedBuffer: ArrayBuffer | null = null;
-        let lastErr: any = null;
-
-        for (const ep of decryptedEndpoints) {
-          try {
-            const resp = await fetch(ep);
-            if (resp.ok) {
-              fetchedBuffer = await resp.arrayBuffer();
-              break;
-            }
-          } catch (e) {
-            lastErr = e;
+          if (!fetchedBuffer) {
+            throw new Error(lastErr?.message || 'Failed to retrieve decrypted stream from relay.');
           }
+
+          plaintextBuffer = fetchedBuffer;
         }
 
-        if (!fetchedBuffer) {
-          throw new Error(lastErr?.message || 'Failed to retrieve decrypted stream from relay');
+        if (isStale() || signal.aborted) return;
+        setTransferProgress({
+          bytesReceived: plaintextBuffer.byteLength,
+          totalBytes: file.size || plaintextBuffer.byteLength,
+          progressPercent: 95,
+          speedMBps: 0,
+          speedMbps: 0,
+          statusText: 'Verifying cryptographic SHA-256 integrity...',
+        });
+
+        // Verify SHA-256 checksum strictly before saving
+        const computedSha256 = (await computeSha256(plaintextBuffer)).toLowerCase();
+        const expectedSha = (file.sha256 || relayMeta.sha256 || relayMeta.originalSha256 || '')
+          .toLowerCase()
+          .trim();
+
+        if (expectedSha && computedSha256 !== expectedSha) {
+          throw new Error(`SHA-256 mismatch! Expected ${expectedSha}, got ${computedSha256}`);
         }
 
-        plaintextBuffer = fetchedBuffer;
+        if (isStale() || signal.aborted) return;
+
+        // Trigger browser download only after decryption + SHA-256 verification succeeded
+        const filename = file.name || file.path.split(/[/\\]/).pop() || 'download';
+        const blob = new Blob([plaintextBuffer], { type: file.mimeType || 'application/octet-stream' });
+        triggerBrowserDownload(blob, filename);
+
+        // Zero-Trust single-use purge: remove ephemeral encrypted chunks only AFTER verified save
+        if (usedFirestoreChunks && firestoreChunkCount > 0 && vaultId && db) {
+          const deleteTasks: Promise<unknown>[] = [];
+          for (let i = 0; i < firestoreChunkCount; i++) {
+            deleteTasks.push(deleteDoc(doc(db, 'vaults', vaultId, 'requests', reqId, 'chunks', `${i}`)).catch(() => {}));
+          }
+          void Promise.allSettled(deleteTasks);
+          setRelayPurged(true);
+        }
+
+        setIsIntegrityVerified(true);
+        setVerifiedSha256(computedSha256);
+        setStatusSynced('COMPLETED');
+        setTransferProgress({
+          bytesReceived: plaintextBuffer.byteLength,
+          totalBytes: file.size || plaintextBuffer.byteLength,
+          progressPercent: 100,
+          speedMBps: 0,
+          speedMbps: 0,
+          statusText: usedFirestoreChunks
+            ? 'Verified & saved! Single-use encrypted relay payload purged.'
+            : 'Transfer and cryptographic verification complete!',
+        });
+      } catch (err: any) {
+        if (isAbortError(err) || isStale() || signal.aborted) {
+          isDownloadingRef.current = false;
+          return;
+        }
+        console.error('[Relay Download] Error:', err);
+        setErrorMessage(err?.message || 'Decryption failed');
+        setStatusSynced('FAILED');
+        isDownloadingRef.current = false;
       }
-
-      if (isStale()) return;
-      setTransferProgress({
-        bytesReceived: plaintextBuffer.byteLength,
-        totalBytes: file.size,
-        progressPercent: 95,
-        speedMBps: 0,
-        speedMbps: 0,
-        statusText: 'Verifying cryptographic SHA-256 integrity...',
-      });
-
-      // Verify SHA-256 checksum
-      const computedSha256 = await computeSha256(plaintextBuffer);
-
-      if (file.sha256 && computedSha256 !== file.sha256.toLowerCase()) {
-        throw new Error(`SHA-256 mismatch! Expected ${file.sha256}, got ${computedSha256}`);
-      }
-
-      if (isStale()) return;
-
-      // Trigger browser download
-      const filename = file.name || file.path.split(/[/\\]/).pop() || 'download';
-      const blob = new Blob([plaintextBuffer], { type: file.mimeType || 'application/octet-stream' });
-      const dlUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = dlUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        try {
-          if (document.body.contains(a)) document.body.removeChild(a);
-          URL.revokeObjectURL(dlUrl);
-        } catch {}
-      }, 1500);
-
-      setIsIntegrityVerified(true);
-      setVerifiedSha256(computedSha256);
-      setStatus('COMPLETED');
-      setTransferProgress({
-        bytesReceived: plaintextBuffer.byteLength,
-        totalBytes: file.size,
-        progressPercent: 100,
-        speedMBps: 0,
-        speedMbps: 0,
-        statusText: 'Transfer and cryptographic verification complete!',
-      });
-    } catch (err: any) {
-      if (isStale()) return;
-      console.error('[Relay Download] Error:', err);
-      setErrorMessage(err.message || 'Decryption failed');
-      setStatus('FAILED');
-      isDownloadingRef.current = false;
-    }
-  }, [backendUrl, file.mimeType, file.name, file.path, file.sha256, file.size, vaultId]);
+    },
+    [backendUrl, file.mimeType, file.name, file.path, file.sha256, file.size, vaultId, setStatusSynced, setTransportModeSynced]
+  );
 
   // 1. Initiate Request on Mount (and when user clicks Try Again)
   useEffect(() => {
     let isMounted = true;
     const mySession = ++sessionIdRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const isActive = () => isMounted && mySession === sessionIdRef.current;
 
     async function initiateRequest() {
       // 1. Try Cloud Firestore (Serverless)
@@ -416,10 +631,14 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
           });
 
           const generatedReqId = reqRef.id;
-          if (!isMounted || mySession !== sessionIdRef.current) return;
+          if (!isActive()) {
+            // Modal closed or retried while addDoc was in flight — cancel orphan request immediately
+            cancelFirestoreRequestIfPending(generatedReqId);
+            return;
+          }
 
-          setRequestId(generatedReqId);
-          setStatus('WAITING_FOR_APPROVAL');
+          setRequestIdSynced(generatedReqId);
+          setStatusSynced('WAITING_FOR_APPROVAL');
           setTimeRemainingSec(Math.max(0, Math.ceil((targetExpiresAt - Date.now()) / 1000)));
 
           // Initialize serverless WebRTC DataChannel receiver immediately
@@ -431,119 +650,174 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
             filename: file.name || file.path.split(/[/\\]/).pop() || 'download',
             totalSize: file.size,
             onProgress: (p) => {
-              if (isMounted && mySession === sessionIdRef.current) {
-                setTransferProgress(p);
-                if (p.bytesReceived > 0) {
-                  setTransportMode('webrtc');
+              if (!isActive() || isTerminal(statusRef.current) || transportModeRef.current === 'relay') return;
+              setTransferProgress(p);
+              if (p.bytesReceived > 0) {
+                setTransportModeSynced('webrtc');
+                if (statusRef.current === 'WAITING_FOR_APPROVAL' || statusRef.current === 'APPROVED' || statusRef.current === 'NEGOTIATING') {
+                  setStatusSynced('TRANSFERRING');
                 }
-                setStatus((prev) => {
-                  if (prev === 'WAITING_FOR_APPROVAL') {
-                    return p.bytesReceived > 0 ? 'TRANSFERRING' : 'WAITING_FOR_APPROVAL';
-                  }
-                  if (TERMINAL_STATUSES.includes(prev)) {
-                    return prev;
-                  }
-                  return 'TRANSFERRING';
-                });
               }
             },
             onComplete: (_blob, sha) => {
-              if (isMounted && mySession === sessionIdRef.current) {
-                setTransportMode('webrtc');
-                setStatus((prev) => {
-                  if (['REJECTED', 'EXPIRED', 'CANCELLED', 'FAILED'].includes(prev)) {
-                    return prev;
-                  }
-                  setIsIntegrityVerified(true);
-                  setVerifiedSha256(sha);
-                  return 'COMPLETED';
-                });
-              }
+              if (!isActive()) return;
+              if (['REJECTED', 'EXPIRED', 'CANCELLED', 'FAILED'].includes(statusRef.current)) return;
+              webrtcCompletedRef.current = true;
+              setTransportModeSynced('webrtc');
+              setIsIntegrityVerified(true);
+              setVerifiedSha256(sha);
+              setTransferProgress({
+                bytesReceived: file.size,
+                totalBytes: file.size,
+                progressPercent: 100,
+                speedMBps: 0,
+                speedMbps: 0,
+                statusText: 'Transfer and cryptographic verification complete!',
+              });
+              setStatusSynced('COMPLETED');
             },
             onError: (err) => {
-              if (isMounted && mySession === sessionIdRef.current) {
-                console.warn('[TransferModal] WebRTC error, holding for relay fallback:', err.message);
-                const isLarge = file.size > 50 * 1024 * 1024;
-                setTransferProgress((prev) => ({
-                  bytesReceived: prev?.bytesReceived || 0,
-                  totalBytes: file.size,
-                  progressPercent: 25,
-                  speedMBps: 0,
-                  speedMbps: 0,
-                  statusText: isLarge
-                    ? 'Direct P2P blocked by carrier NAT. File > 50 MB cannot use cloud relay (connect phone to Wi-Fi).'
-                    : 'Direct P2P blocked by carrier NAT. Waiting for encrypted relay fallback...',
-                }));
+              if (!isActive() || isTerminal(statusRef.current) || transportModeRef.current === 'relay') return;
+              webrtcFailedRef.current = true;
+              console.warn('[TransferModal] WebRTC error, holding for relay fallback:', err.message);
+
+              // Integrity failures or already-finished remote WebRTC must fail loudly instead of hanging
+              const isIntegrityError = err.message.toLowerCase().includes('integrity check failed');
+              if (isIntegrityError) {
+                setErrorMessage(err.message);
+                setStatusSynced('FAILED');
+                return;
               }
+              if (remoteWebRtcCompletedRef.current && !webrtcCompletedRef.current && !isDownloadingRef.current) {
+                setErrorMessage('Direct P2P stream ended before the browser could verify the file.');
+                setStatusSynced('FAILED');
+                return;
+              }
+
+              const isLarge = file.size > 50 * 1024 * 1024;
+              setTransferProgress((prev) => ({
+                bytesReceived: prev?.bytesReceived || 0,
+                totalBytes: file.size,
+                progressPercent: Math.max(prev?.progressPercent || 0, 25),
+                speedMBps: 0,
+                speedMbps: 0,
+                statusText: isLarge
+                  ? 'Direct P2P failed. File > 50 MB cannot use cloud relay — connect both devices to Wi-Fi.'
+                  : 'Direct P2P unavailable. Waiting for encrypted relay fallback...',
+              }));
             },
           });
           receiverRef.current = receiver;
           await receiver.start();
 
+          if (!isActive()) {
+            receiver.close();
+            if (receiverRef.current === receiver) receiverRef.current = null;
+            return;
+          }
+
           // Real-time listener for mobile node decision
-          const unsub = onSnapshot(doc(db, 'vaults', vaultId, 'requests', generatedReqId), (snap) => {
-            if (snap.exists() && isMounted && mySession === sessionIdRef.current) {
+          const unsub = onSnapshot(
+            doc(db, 'vaults', vaultId, 'requests', generatedReqId),
+            (snap) => {
+              if (!snap.exists() || !isActive()) return;
               const data = snap.data();
-              if (data.expiresAt) {
+
+              if (typeof data.expiresAt === 'number' && Number.isFinite(data.expiresAt)) {
+                if (statusRef.current === 'WAITING_FOR_APPROVAL') {
+                  const newRemainingSec = Math.ceil((data.expiresAt - Date.now()) / 1000);
+                  if (newRemainingSec > initialTtlRef.current) {
+                    initialTtlRef.current = newRemainingSec;
+                  }
+                }
                 expiresAtRef.current = data.expiresAt;
               }
-              if (data.status) {
-                setStatus((currentStatus) => {
-                  if (TERMINAL_STATUSES.includes(currentStatus)) {
-                    if (receiverRef.current) {
-                      receiverRef.current.close();
-                    }
-                    return currentStatus;
-                  }
 
-                  if (data.status === 'APPROVED') {
-                    if (expiresAtRef.current && Date.now() >= expiresAtRef.current) {
-                      setErrorMessage('Transfer request expired (60s limit reached before approval).');
-                      if (receiverRef.current) receiverRef.current.close();
-                      return 'EXPIRED';
-                    }
+              const remoteStatus = data.status as RequestStatus | undefined;
+              if (!remoteStatus) return;
 
-                    setTransportMode((prev) => (prev === 'pending' ? 'webrtc' : prev));
-                    setTransferProgress((prev) => prev || {
-                      bytesReceived: 0,
-                      totalBytes: file.size,
-                      progressPercent: 5,
-                      speedMBps: 0,
-                      speedMbps: 0,
-                      statusText: 'Transfer approved on phone! Establishing direct P2P stream...',
-                    });
-                    return 'TRANSFERRING';
-                  } else if (data.status === 'REJECTED') {
-                    setErrorMessage('Transfer was denied on the Android device.');
-                    if (receiverRef.current) receiverRef.current.close();
-                    return 'REJECTED';
-                  } else if (data.status === 'COMPLETED') {
-                    const relayMeta = data.relayMetadata || data.relay_metadata;
-                    if ((data.chosenTransport === 'relay' || relayMeta) && !isDownloadingRef.current) {
-                      setTransportMode('relay');
-                      void executeRelayDownload(generatedReqId, relayMeta, mySession);
-                    } else if (!isDownloadingRef.current) {
-                      setIsIntegrityVerified(true);
-                      setVerifiedSha256(data.sha256 || file.sha256);
-                    }
-                    return 'COMPLETED';
-                  } else if (data.status === 'EXPIRED') {
-                    setErrorMessage('Transfer request expired (60s limit reached before approval).');
-                    if (receiverRef.current) receiverRef.current.close();
-                    return 'EXPIRED';
-                  } else if (data.status === 'FAILED') {
-                    setErrorMessage(data.error || 'Transfer failed on device.');
-                    if (receiverRef.current) receiverRef.current.close();
-                    return 'FAILED';
-                  }
-                  return currentStatus;
-                });
+              const currentStatus = statusRef.current;
+              if (isTerminal(currentStatus)) {
+                if (receiverRef.current && currentStatus !== 'COMPLETED') {
+                  receiverRef.current.close();
+                  receiverRef.current = null;
+                }
+                return;
               }
+
+              if (remoteStatus === 'APPROVED') {
+                // Trust Android host's authoritative approval unless local state already expired/cancelled
+                setTransportModeSynced(transportModeRef.current === 'pending' ? 'webrtc' : transportModeRef.current);
+                setTransferProgress((prev) =>
+                  prev || {
+                    bytesReceived: 0,
+                    totalBytes: file.size,
+                    progressPercent: 5,
+                    speedMBps: 0,
+                    speedMbps: 0,
+                    statusText: 'Transfer approved on phone! Establishing direct P2P stream...',
+                  }
+                );
+                setStatusSynced('TRANSFERRING');
+              } else if (remoteStatus === 'NEGOTIATING') {
+                setStatusSynced('TRANSFERRING');
+              } else if (remoteStatus === 'REJECTED') {
+                setErrorMessage('Transfer was denied on the Android device.');
+                if (receiverRef.current) {
+                  receiverRef.current.close();
+                  receiverRef.current = null;
+                }
+                setStatusSynced('REJECTED');
+              } else if (remoteStatus === 'CANCELLED') {
+                setErrorMessage('Transfer request was cancelled.');
+                if (receiverRef.current) {
+                  receiverRef.current.close();
+                  receiverRef.current = null;
+                }
+                setStatusSynced('CANCELLED');
+              } else if (remoteStatus === 'COMPLETED') {
+                const relayMeta = data.relayMetadata || data.relay_metadata;
+                if (data.chosenTransport === 'relay' || relayMeta) {
+                  // Do NOT mark COMPLETED until browser downloads, decrypts, and SHA-256 verifies!
+                  if (!isDownloadingRef.current) {
+                    void executeRelayDownload(generatedReqId, relayMeta, mySession);
+                  }
+                } else {
+                  // WebRTC path: Android marks COMPLETED right after sending EOF.
+                  // Wait for WebRTCReceiver.onComplete to verify real bytes + SHA-256!
+                  remoteWebRtcCompletedRef.current = true;
+                  if (webrtcCompletedRef.current) {
+                    setStatusSynced('COMPLETED');
+                  } else if (webrtcFailedRef.current && !isDownloadingRef.current) {
+                    setErrorMessage('Direct P2P stream ended before the browser could verify the file.');
+                    setStatusSynced('FAILED');
+                  }
+                }
+              } else if (remoteStatus === 'EXPIRED') {
+                setErrorMessage('Transfer request expired (60s limit reached before approval).');
+                if (receiverRef.current) {
+                  receiverRef.current.close();
+                  receiverRef.current = null;
+                }
+                setStatusSynced('EXPIRED');
+              } else if (remoteStatus === 'FAILED') {
+                setErrorMessage(data.error || 'Transfer failed on device.');
+                if (receiverRef.current) {
+                  receiverRef.current.close();
+                  receiverRef.current = null;
+                }
+                setStatusSynced('FAILED');
+              }
+            },
+            (err) => {
+              if (!isActive()) return;
+              console.warn('[TransferModal] Firestore listener error:', err);
             }
-          });
+          );
           firestoreUnsubRef.current = unsub;
           return;
         } catch (firestoreErr) {
+          if (!isActive()) return;
           console.warn('Firestore request failed, trying REST fallback:', firestoreErr);
         }
       }
@@ -554,6 +828,7 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
           const res = await fetch(`${backendUrl}/api/v1/request-file`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
             body: JSON.stringify({
               target_sha256: file.sha256,
               path: file.path,
@@ -565,30 +840,27 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
 
           if (!res.ok) {
             const err = await res.json().catch(() => ({}));
-            throw new Error(err.error || 'Failed to dispatch request');
+            throw new Error(err.error || `Failed to dispatch request (HTTP ${res.status})`);
           }
 
           const data = await res.json();
-          if (isMounted && mySession === sessionIdRef.current) {
-            const ttl = data.ttl_seconds || 60;
+          if (isActive()) {
+            const ttl = Number(data.ttl_seconds) > 0 ? Number(data.ttl_seconds) : 60;
             initialTtlRef.current = ttl;
             expiresAtRef.current = Date.now() + ttl * 1000;
-            setTransportMode('relay');
-            setRequestId(data.request_id);
-            setStatus(data.status);
+            setTransportModeSynced('relay');
+            setRequestIdSynced(data.request_id);
+            setStatusSynced(data.status || 'WAITING_FOR_APPROVAL');
             setTimeRemainingSec(ttl);
           }
         } catch (err: any) {
-          if (isMounted && mySession === sessionIdRef.current) {
-            setErrorMessage(err.message);
-            setStatus('FAILED');
-          }
+          if (isAbortError(err) || !isActive()) return;
+          setErrorMessage(err?.message || 'Failed to dispatch request');
+          setStatusSynced('FAILED');
         }
-      } else {
-        if (isMounted && mySession === sessionIdRef.current) {
-          setErrorMessage('Unable to dispatch request: neither Firestore nor backend URL configured.');
-          setStatus('FAILED');
-        }
+      } else if (isActive()) {
+        setErrorMessage('Unable to dispatch request: neither Firestore nor backend URL configured.');
+        setStatusSynced('FAILED');
       }
     }
 
@@ -596,24 +868,20 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
 
     return () => {
       isMounted = false;
-      if (firestoreUnsubRef.current) {
-        firestoreUnsubRef.current();
-        firestoreUnsubRef.current = null;
-      }
-      if (pollTimerRef.current) {
-        clearTimeout(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
-      if (countdownIntervalRef.current) {
-        clearInterval(countdownIntervalRef.current);
-        countdownIntervalRef.current = null;
-      }
-      if (receiverRef.current) {
-        receiverRef.current.close();
-        receiverRef.current = null;
-      }
+      teardownActiveSession();
     };
-  }, [file, backendUrl, vaultId, executeRelayDownload, retryCount]);
+  }, [
+    file,
+    backendUrl,
+    vaultId,
+    executeRelayDownload,
+    retryCount,
+    teardownActiveSession,
+    cancelFirestoreRequestIfPending,
+    setRequestIdSynced,
+    setStatusSynced,
+    setTransportModeSynced,
+  ]);
 
   // 2. Authoritative Countdown Timer Synced with expiresAt
   useEffect(() => {
@@ -626,7 +894,7 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
     }
 
     const checkExpiration = () => {
-      if (!expiresAtRef.current) return;
+      if (!expiresAtRef.current || statusRef.current !== 'WAITING_FOR_APPROVAL') return;
       const now = Date.now();
       const remaining = Math.max(0, Math.ceil((expiresAtRef.current - now) / 1000));
       setTimeRemainingSec(remaining);
@@ -636,17 +904,20 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
           clearInterval(countdownIntervalRef.current);
           countdownIntervalRef.current = null;
         }
-        setStatus((prev) => (TERMINAL_STATUSES.includes(prev) ? prev : 'EXPIRED'));
-        setErrorMessage('Transfer request timed out after 60 seconds.');
-        if (receiverRef.current) {
-          receiverRef.current.close();
-          receiverRef.current = null;
-        }
-        if (vaultId && requestId && db) {
-          updateDoc(doc(db, 'vaults', vaultId, 'requests', requestId), {
-            status: 'EXPIRED',
-            updatedAt: Date.now(),
-          }).catch(console.warn);
+        if (!isTerminal(statusRef.current)) {
+          setErrorMessage('Transfer request timed out after 60 seconds.');
+          setStatusSynced('EXPIRED');
+          if (receiverRef.current) {
+            receiverRef.current.close();
+            receiverRef.current = null;
+          }
+          const activeReqId = requestIdRef.current;
+          if (vaultId && activeReqId && db) {
+            updateDoc(doc(db, 'vaults', vaultId, 'requests', activeReqId), {
+              status: 'EXPIRED',
+              updatedAt: Date.now(),
+            }).catch(console.warn);
+          }
         }
       }
     };
@@ -660,82 +931,117 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
         countdownIntervalRef.current = null;
       }
     };
-  }, [status, vaultId, requestId]);
+  }, [status, vaultId, setStatusSynced]);
 
-  // 3. Status Polling / SSE Handler (REST mode only)
+  // 3. Status Polling / SSE Handler (REST mode only — stable connection across status transitions)
   useEffect(() => {
-    if (!requestId || vaultId || !backendUrl || TERMINAL_STATUSES.includes(status)) {
+    if (!requestId || vaultId || !backendUrl || isTerminal(statusRef.current)) {
       return;
     }
 
     let active = true;
     const mySession = sessionIdRef.current;
     const sse = new EventSource(`${backendUrl}/api/v1/request-file/${requestId}/events`);
+    sseRef.current = sse;
+
+    const cleanupSse = () => {
+      sse.onmessage = null;
+      sse.onerror = null;
+      try {
+        sse.close();
+      } catch {}
+      if (sseRef.current === sse) sseRef.current = null;
+    };
+
+    const handleRestUpdate = (update: FileRequestResponse) => {
+      if (!active || mySession !== sessionIdRef.current || isTerminal(statusRef.current)) return;
+
+      if (typeof update.expires_at === 'number' && Number.isFinite(update.expires_at)) {
+        expiresAtRef.current = update.expires_at;
+      }
+
+      if (update.status === 'COMPLETED' && !isDownloadingRef.current) {
+        cleanupSse();
+        void executeRelayDownload(
+          requestId,
+          update.relay_metadata || (update as any).relayMetadata,
+          mySession
+        );
+      } else if (update.status === 'APPROVED') {
+        setStatusSynced('TRANSFERRING');
+        setTransferProgress({
+          bytesReceived: 0,
+          totalBytes: file.size,
+          progressPercent: 20,
+          speedMBps: 0,
+          speedMbps: 0,
+          statusText: 'Lease approved on phone! Encrypting and streaming payload...',
+        });
+      } else if (update.status === 'REJECTED') {
+        setErrorMessage('Transfer request was explicitly REJECTED on the Android device.');
+        setStatusSynced('REJECTED');
+        cleanupSse();
+      } else if (update.status === 'EXPIRED') {
+        setErrorMessage('Transfer request expired (60s TTL limit reached before approval).');
+        setStatusSynced('EXPIRED');
+        cleanupSse();
+      } else if (update.status === 'CANCELLED') {
+        setErrorMessage('Transfer request was cancelled.');
+        setStatusSynced('CANCELLED');
+        cleanupSse();
+      } else if (update.status === 'FAILED') {
+        setErrorMessage(update.error || 'Transfer failed on device.');
+        setStatusSynced('FAILED');
+        cleanupSse();
+      }
+    };
 
     sse.onmessage = (event) => {
       if (!active || mySession !== sessionIdRef.current) return;
       try {
         const update: FileRequestResponse = JSON.parse(event.data);
-
-        if (update.status === 'COMPLETED' && !isDownloadingRef.current) {
-          sse.close();
-          void executeRelayDownload(requestId, update.relay_metadata, mySession);
-        } else if (update.status === 'APPROVED') {
-          setStatus((prev) => (TERMINAL_STATUSES.includes(prev) ? prev : 'TRANSFERRING'));
-          setTransferProgress({
-            bytesReceived: 0,
-            totalBytes: file.size,
-            progressPercent: 20,
-            speedMBps: 0,
-            speedMbps: 0,
-            statusText: 'Lease approved on phone! Encrypting and streaming payload...',
-          });
-        } else if (update.status === 'REJECTED') {
-          setStatus((prev) => (TERMINAL_STATUSES.includes(prev) ? prev : 'REJECTED'));
-          setErrorMessage('Transfer request was explicitly REJECTED on the Android device.');
-          sse.close();
-        } else if (update.status === 'EXPIRED') {
-          setStatus((prev) => (TERMINAL_STATUSES.includes(prev) ? prev : 'EXPIRED'));
-          setErrorMessage('Transfer request expired (60s TTL limit reached before approval).');
-          sse.close();
-        }
+        handleRestUpdate(update);
       } catch (err) {
         console.error('SSE parse error:', err);
       }
     };
 
     sse.onerror = () => {
-      sse.close();
+      cleanupSse();
+      if (!active || mySession !== sessionIdRef.current || isTerminal(statusRef.current)) return;
+
       const poll = async () => {
-        if (!active || mySession !== sessionIdRef.current) return;
+        if (!active || mySession !== sessionIdRef.current || isTerminal(statusRef.current)) return;
+        const signal = abortControllerRef.current?.signal;
         try {
-          const resp = await fetch(`${backendUrl}/api/v1/request-file/${requestId}`);
+          const resp = await fetch(`${backendUrl}/api/v1/request-file/${requestId}`, { signal });
           if (resp.ok) {
             const data: FileRequestResponse = await resp.json();
-            if (data.status === 'COMPLETED' && !isDownloadingRef.current) {
-              void executeRelayDownload(requestId, data.relay_metadata || (data as any).relayMetadata, mySession);
-              return;
-            } else if (data.status === 'APPROVED') {
-              setStatus((prev) => (TERMINAL_STATUSES.includes(prev) ? prev : 'TRANSFERRING'));
-            } else if (['REJECTED', 'EXPIRED', 'FAILED'].includes(data.status)) {
-              setStatus((prev) => (TERMINAL_STATUSES.includes(prev) ? prev : data.status));
-              if (data.error) setErrorMessage(data.error);
-              return;
-            }
+            handleRestUpdate(data);
+            if (isTerminal(statusRef.current) || isDownloadingRef.current) return;
           }
-        } catch {}
-        if (active && !TERMINAL_STATUSES.includes(status)) {
-          pollTimerRef.current = setTimeout(poll, 500);
+        } catch (err) {
+          if (isAbortError(err)) return;
+        }
+        if (active && mySession === sessionIdRef.current && !isTerminal(statusRef.current)) {
+          pollTimerRef.current = setTimeout(poll, 750);
         }
       };
-      pollTimerRef.current = setTimeout(poll, 500);
+
+      if (!pollTimerRef.current) {
+        pollTimerRef.current = setTimeout(poll, 500);
+      }
     };
 
     return () => {
       active = false;
-      sse.close();
+      cleanupSse();
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
     };
-  }, [requestId, status, backendUrl, vaultId, file.size, executeRelayDownload]);
+  }, [requestId, backendUrl, vaultId, file.size, executeRelayDownload, retryCount, setStatusSynced]);
 
   const progressFraction = Math.max(0, Math.min(1, timeRemainingSec / (initialTtlRef.current || 60)));
   const ringRadius = 38;
@@ -1033,6 +1339,13 @@ export const TransferModal: React.FC<TransferModalProps> = ({ file, backendUrl, 
                 <p className="m3-body-medium text-on-surface-variant max-w-xs mx-auto">
                   Saved to your downloads and verified bit-for-bit against the host checksum.
                 </p>
+                {transportMode === 'relay' && (
+                  <p className="m3-label-small text-on-surface-variant/85 max-w-xs mx-auto pt-0.5">
+                    {relayPurged
+                      ? 'Single-use encrypted relay payload purged from cloud storage.'
+                      : 'Single-use encrypted relay lease completed.'}
+                  </p>
+                )}
               </div>
 
               {isIntegrityVerified && verifiedSha256 && (

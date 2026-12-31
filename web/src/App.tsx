@@ -1148,7 +1148,40 @@ export const App: React.FC = () => {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen bg-surface text-on-surface flex flex-col font-sans overflow-x-clip">
+      <div className="relative min-h-screen bg-surface text-on-surface flex flex-col font-sans overflow-x-clip">
+        {/* Fixed living ambient M3E backdrop matching Connect/Home screen (calmer opacity for crisp readability) */}
+        <div
+          className="pointer-events-none fixed inset-0 overflow-hidden z-0 m3-surface-ambient-workspace"
+          aria-hidden="true"
+        >
+          <M3AmbientShape
+            shape="flower"
+            tone="primary"
+            size={380}
+            opacity={0.14}
+            animate="drift"
+            className="absolute -top-28 -right-24"
+          />
+          <M3AmbientShape
+            shape="clover"
+            tone="secondary"
+            size={310}
+            opacity={0.12}
+            animate="spin-slow"
+            className="absolute top-[32%] -left-28"
+          />
+          <M3AmbientShape
+            shape="cookie-9"
+            tone="tertiary"
+            size={260}
+            opacity={0.1}
+            animate="drift"
+            style={{ animationDelay: '-9s' }}
+            className="hidden md:block absolute -bottom-24 right-[14%]"
+          />
+          <div className="absolute -top-24 left-[18%] h-72 w-72 rounded-full bg-primary-container/20 blur-3xl animate-m3-ambient-breathe" />
+        </div>
+
         {/* Top Floating Pill Navigation */}
         <Header
           vaultId={vaultId}
@@ -1171,9 +1204,9 @@ export const App: React.FC = () => {
         />
 
         {/* Main Content Area */}
-        <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
+        <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
           {/* Expressive Bento Workspace Header */}
-          <section className="rounded-[28px] bg-surface-low border border-outline-variant/45 p-5 sm:p-6 space-y-5">
+          <section className="relative z-10 rounded-[28px] bg-surface-low/85 backdrop-blur-md border border-outline-variant/45 p-5 sm:p-6 space-y-5 animate-m3-workspace-enter">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex items-start sm:items-center gap-3.5 min-w-0">
                 <M3ShapeBadge
@@ -1190,7 +1223,7 @@ export const App: React.FC = () => {
                     <h1 className="m3-headline-small text-on-surface truncate">
                       {catalog?.device_id || 'Android Storage Node'}
                     </h1>
-                    <span className="px-2.5 py-0.5 rounded-full bg-surface-high text-on-surface-variant font-mono text-xs tabular-nums">
+                    <span className="px-2.5 py-0.5 rounded-full bg-surface-high/90 text-on-surface-variant font-mono text-xs tabular-nums">
                       {vaultId}
                     </span>
                   </div>
@@ -1238,56 +1271,84 @@ export const App: React.FC = () => {
             </div>
 
             {/* Bento Quick Stats Row */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="rounded-[20px] bg-surface-container p-4 flex items-center gap-3">
-                <M3ShapeBadge shape="clover" size="sm" tone="primary">
-                  <HardDrive className="h-4 w-4" aria-hidden="true" />
-                </M3ShapeBadge>
-                <div className="min-w-0">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+              <div
+                className="group rounded-[20px] bg-surface-container/80 hover:bg-surface-high/90 border border-outline-variant/30 hover:border-outline-variant/55 p-3 sm:p-4 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-3 transition-[background-color,border-color] duration-200 ease-m3-effects animate-m3-item-enter"
+                style={{ animationDelay: '40ms' }}
+              >
+                <span className="inline-flex shrink-0 transition-transform duration-[320ms] ease-m3-spatial group-hover:scale-105">
+                  <M3ShapeBadge shape="clover" morphTo="cookie-9" size="sm" tone="primary" interactive>
+                    <HardDrive className="h-4 w-4" aria-hidden="true" />
+                  </M3ShapeBadge>
+                </span>
+                <div className="w-full min-w-0">
                   <div className="m3-label-small text-on-surface-variant">Indexed Files</div>
-                  <div className="m3-title-medium text-on-surface tabular-nums">
+                  <div className="m3-title-medium text-on-surface tabular-nums leading-tight">
                     {catalog?.item_count || 0}
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-[20px] bg-surface-container p-4 flex items-center gap-3">
-                <M3ShapeBadge shape="cookie-7" size="sm" tone="secondary">
-                  <Zap className="h-4 w-4" aria-hidden="true" />
-                </M3ShapeBadge>
-                <div className="min-w-0">
+              <div
+                className="group rounded-[20px] bg-surface-container/80 hover:bg-surface-high/90 border border-outline-variant/30 hover:border-outline-variant/55 p-3 sm:p-4 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-3 transition-[background-color,border-color] duration-200 ease-m3-effects animate-m3-item-enter"
+                style={{ animationDelay: '85ms' }}
+              >
+                <span className="inline-flex shrink-0 transition-transform duration-[320ms] ease-m3-spatial group-hover:scale-105">
+                  <M3ShapeBadge shape="cookie-7" morphTo="flower" size="sm" tone="secondary" interactive>
+                    <Zap className="h-4 w-4" aria-hidden="true" />
+                  </M3ShapeBadge>
+                </span>
+                <div className="w-full min-w-0">
                   <div className="m3-label-small text-on-surface-variant">Total Volume</div>
-                  <div className="m3-title-medium text-on-surface tabular-nums truncate">
+                  <div className="m3-title-medium text-on-surface tabular-nums leading-tight whitespace-nowrap">
                     {formatBytesCompact(catalog?.total_size_bytes || 0)}
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-[20px] bg-surface-container p-4 flex items-center gap-3">
-                <M3ShapeBadge shape="gem" size="sm" tone="tertiary">
-                  <Shield className="h-4 w-4" aria-hidden="true" />
-                </M3ShapeBadge>
-                <div className="min-w-0">
+              <div
+                className="group rounded-[20px] bg-surface-container/80 hover:bg-surface-high/90 border border-outline-variant/30 hover:border-outline-variant/55 p-3 sm:p-4 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-3 transition-[background-color,border-color] duration-200 ease-m3-effects animate-m3-item-enter"
+                style={{ animationDelay: '130ms' }}
+              >
+                <span className="inline-flex shrink-0 transition-transform duration-[320ms] ease-m3-spatial group-hover:scale-105">
+                  <M3ShapeBadge shape="gem" morphTo="cookie-7" size="sm" tone="tertiary" interactive>
+                    <Shield className="h-4 w-4" aria-hidden="true" />
+                  </M3ShapeBadge>
+                </span>
+                <div className="w-full min-w-0">
                   <div className="m3-label-small text-on-surface-variant">Storage Policy</div>
-                  <div className="m3-title-medium text-on-surface truncate">Zero Cloud</div>
+                  <div className="m3-title-medium text-on-surface leading-tight whitespace-nowrap">
+                    Zero Cloud
+                  </div>
                 </div>
               </div>
 
-              <div className="rounded-[20px] bg-surface-container p-4 flex items-center gap-3">
-                <M3ShapeBadge shape="cookie-12" size="sm" tone="success">
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                </M3ShapeBadge>
-                <div className="min-w-0">
+              <div
+                className="group rounded-[20px] bg-surface-container/80 hover:bg-surface-high/90 border border-outline-variant/30 hover:border-outline-variant/55 p-3 sm:p-4 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-3 transition-[background-color,border-color] duration-200 ease-m3-effects animate-m3-item-enter"
+                style={{ animationDelay: '175ms' }}
+              >
+                <span className="inline-flex shrink-0 transition-transform duration-[320ms] ease-m3-spatial group-hover:scale-105">
+                  <M3ShapeBadge shape="cookie-12" morphTo="circle" size="sm" tone="success" interactive>
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  </M3ShapeBadge>
+                </span>
+                <div className="w-full min-w-0">
                   <div className="m3-label-small text-on-surface-variant">Approval Mode</div>
-                  <div className="m3-title-medium text-on-surface truncate">On-Demand</div>
+                  <div className="m3-title-medium text-on-surface leading-tight whitespace-nowrap">
+                    On-Demand
+                  </div>
                 </div>
               </div>
             </div>
           </section>
 
-          {/* Files Section */}
+          {/* Files Section (z-20 ensures overflowing M3SplitButton menus paint above Manual Request & Footer) */}
           {(workspaceView === 'all' || workspaceView === 'files') && (
-            <section className="space-y-3 animate-m3-spring-in">
+            <section
+              key="workspace-files"
+              className="relative z-20 space-y-3 animate-m3-view-swap"
+              style={{ animationDelay: workspaceView === 'all' ? '90ms' : '0ms' }}
+            >
               <CatalogTable
                 files={catalog?.files || []}
                 vaultId={vaultId}
@@ -1298,7 +1359,11 @@ export const App: React.FC = () => {
 
           {/* Manual Request Section */}
           {(workspaceView === 'all' || workspaceView === 'manual') && (
-            <section className="space-y-3 animate-m3-spring-in">
+            <section
+              key="workspace-manual"
+              className="relative z-10 space-y-3 animate-m3-view-swap"
+              style={{ animationDelay: workspaceView === 'all' ? '140ms' : '0ms' }}
+            >
               <ManualRequestForm onSubmit={(item) => setActiveTransferFile(item)} />
             </section>
           )}
@@ -1315,7 +1380,7 @@ export const App: React.FC = () => {
         )}
 
         {/* Footer */}
-        <footer className="border-t border-outline-variant/40 bg-surface-low py-4 px-4 sm:px-6 text-center m3-body-small text-on-surface-variant">
+        <footer className="relative z-10 border-t border-outline-variant/40 bg-surface-low/80 backdrop-blur-md py-4 px-4 sm:px-6 text-center m3-body-small text-on-surface-variant">
           LazyVault • Private Peer-to-Peer File Transfer Protocol
         </footer>
       </div>

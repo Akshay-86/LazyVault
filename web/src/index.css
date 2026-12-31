@@ -213,6 +213,34 @@
       radial-gradient(ellipse 55% 45% at 88% 12%, color-mix(in srgb, var(--md-sys-color-tertiary-container) 42%, transparent), transparent 60%);
   }
 
+  /* Connected workspace ambient wash (slightly calmer + balanced depth across full viewport) */
+  .m3-surface-ambient-workspace {
+    background-image:
+      radial-gradient(ellipse 68% 52% at 12% -6%, color-mix(in srgb, var(--md-sys-color-primary-container) 48%, transparent), transparent 66%),
+      radial-gradient(ellipse 58% 46% at 90% 10%, color-mix(in srgb, var(--md-sys-color-tertiary-container) 34%, transparent), transparent 62%),
+      radial-gradient(ellipse 60% 48% at 50% 105%, color-mix(in srgb, var(--md-sys-color-secondary-container) 28%, transparent), transparent 65%);
+  }
+
+  /* M3E workspace entrance, view-swap, and staggered item motion utilities.
+     Uses fill-mode: backwards so completed items release transform/opacity
+     stacking contexts (preventing dropdown clipping). */
+  .animate-m3-workspace-enter {
+    animation: m3-workspace-enter 420ms var(--md-sys-motion-easing-spatial) backwards;
+  }
+
+  .animate-m3-view-swap {
+    animation: m3-view-swap 300ms var(--md-sys-motion-easing-spatial-gentle) backwards;
+  }
+
+  .animate-m3-item-enter {
+    animation: m3-item-enter 320ms var(--md-sys-motion-easing-decelerate) backwards;
+  }
+
+  /* Subtle ambient glow breath for living backdrop wash */
+  .animate-m3-ambient-breathe {
+    animation: m3-ambient-breathe 14s ease-in-out infinite;
+  }
+
   /* Horizontal Multi-Browse Carousel scroll-snap track */
   .m3-carousel-track {
     display: flex;
@@ -280,4 +308,62 @@
 ::-webkit-scrollbar-thumb:hover {
   background: var(--md-sys-color-outline);
   background-clip: content-box;
+}
+
+/* ==========================================================================
+   M3E Connected Vault Workspace Motion Keyframes
+   Kept transform/opacity-only for 60fps GPU compositing.
+   ========================================================================== */
+@keyframes m3-workspace-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes m3-view-swap {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.994);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes m3-item-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes m3-ambient-breathe {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(14px, 10px, 0) scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-m3-workspace-enter,
+  .animate-m3-view-swap,
+  .animate-m3-item-enter,
+  .animate-m3-ambient-breathe {
+    animation: none !important;
+    transform: none !important;
+  }
 }
