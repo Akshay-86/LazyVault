@@ -115,4 +115,10 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+
+    constraints {
+        implementation("androidx.fragment:fragment:1.8.6") {
+            because("play-services-basement/base transitively pull fragment:1.1.0, which fails InvalidFragmentVersionForActivityResult lint check on release builds")
+        }
+    }
 }
