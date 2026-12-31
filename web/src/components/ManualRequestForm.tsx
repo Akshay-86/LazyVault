@@ -1,10 +1,23 @@
 import React, { useState } from 'react';
 import { CatalogItem } from '../types.js';
-import { Search, Send, X, AlertCircle } from 'lucide-react';
+import { M3ShapeBadge } from './m3/Shapes.tsx';
+import { M3Button, M3TextField } from './m3/Primitives.tsx';
+import {
+  Search,
+  Send,
+  X,
+  AlertCircle,
+  FolderSearch,
+  Hash,
+  CheckCircle2,
+} from 'lucide-react';
 
 interface ManualRequestFormProps {
   onSubmit: (item: CatalogItem) => void;
 }
+
+const HEX_64_REGEX = /^[a-fA-F0-9]{64}$/;
+const HEX_CHARS_REGEX = /^[a-fA-F0-9]*$/;
 
 export const ManualRequestForm: React.FC<ManualRequestFormProps> = ({ onSubmit }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -12,12 +25,21 @@ export const ManualRequestForm: React.FC<ManualRequestFormProps> = ({ onSubmit }
   const [sha256, setSha256] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  const trimmedPath = path.trim();
+  const trimmedSha = sha256.trim().toLowerCase();
+  const hexLength = trimmedSha.length;
+  const hasInvalidHexChars = hexLength > 0 && !HEX_CHARS_REGEX.test(trimmedSha);
+  const isShaValid = HEX_64_REGEX.test(trimmedSha);
+  const isReady = trimmedPath.length > 0 && isShaValid;
+
+  const handleClose = () => {
+    setIsOpen(false);
+    setValidationError(null);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setValidationError(null);
-
-    const trimmedPath = path.trim();
-    const trimmedSha = sha256.trim().toLowerCase();
 
     if (!trimmedPath) {
       setValidationError('Storage path is required.');
@@ -29,7 +51,7 @@ export const ManualRequestForm: React.FC<ManualRequestFormProps> = ({ onSubmit }
       return;
     }
 
-    if (!/^[a-fA-F0-9]{64}$/.test(trimmedSha)) {
+    if (!HEX_64_REGEX.test(trimmedSha)) {
       setValidationError('Invalid SHA-256 checksum. Must be exactly 64 hexadecimal characters.');
       return;
     }
@@ -50,93 +72,160 @@ export const ManualRequestForm: React.FC<ManualRequestFormProps> = ({ onSubmit }
 
   if (!isOpen) {
     return (
-      <button
+      <M3Button
+        variant="tonal"
+        size="sm"
+        shape="pill"
+        leadingIcon={<Search className="h-4 w-4" />}
         onClick={() => setIsOpen(true)}
-        className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-300 transition"
       >
-        <Search className="h-3.5 w-3.5 text-slate-400" />
-        <span>Request by Path</span>
-      </button>
+        Request by Path
+      </M3Button>
     );
   }
 
   return (
     <form
       onSubmit={handleSubmit}
-      className="p-4 bg-[#111726] border border-slate-800 rounded-xl space-y-3 shadow-sm w-full max-w-xl"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') handleClose();
+      }}
+      className="w-full max-w-2xl p-5 sm:p-6 bg-surface-low border border-outline-variant/45 rounded-[28px] space-y-5 animate-m3-spring-in"
     >
-      <div className="flex items-center justify-between">
-        <h4 className="text-xs font-medium text-slate-300">
-          Request Specific File by Path &amp; Hash
-        </h4>
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <M3ShapeBadge
+            shape="gem"
+            morphTo="cookie-7"
+            tone="tertiary"
+            size="md"
+            interactive
+            className="shrink-0 mt-0.5"
+          >
+            <FolderSearch className="h-5 w-5" strokeWidth={2} />
+          </M3ShapeBadge>
+          <div className="min-w-0 space-y-0.5">
+            <h4 className="m3-title-large text-on-surface">
+              Request File by Path &amp; Hash
+            </h4>
+            <p className="m3-body-medium text-on-surface-variant">
+              Specify the exact Android storage path and its 64-character SHA-256 digest to dispatch a verified transfer request.
+            </p>
+          </div>
+        </div>
+
         <button
           type="button"
-          onClick={() => {
-            setIsOpen(false);
-            setValidationError(null);
-          }}
-          className="text-slate-400 hover:text-slate-200 transition"
+          onClick={handleClose}
+          aria-label="Close manual request form"
+          className="m3-state-layer inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full bg-surface-high text-on-surface-variant hover:text-on-surface cursor-pointer shrink-0 transition-[background-color,transform] duration-200 ease-m3-spatial active:scale-95"
         >
-          <X className="h-4 w-4" />
+          <X className="h-[18px] w-[18px]" />
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label className="block text-[11px] text-slate-400 mb-1">Storage Path</label>
-          <input
-            type="text"
-            required
-            value={path}
-            onChange={(e) => {
-              setPath(e.target.value);
-              if (validationError) setValidationError(null);
-            }}
-            placeholder="/storage/emulated/0/.../file.pdf"
-            className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700/80 rounded-lg text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500"
-          />
-        </div>
-        <div>
-          <label className="block text-[11px] text-slate-400 mb-1">SHA-256 Checksum</label>
-          <input
-            type="text"
-            required
-            value={sha256}
-            onChange={(e) => {
-              setSha256(e.target.value);
-              if (validationError) setValidationError(null);
-            }}
-            placeholder="64-character hex hash"
-            className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700/80 rounded-lg text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500"
-          />
-        </div>
+      {/* Form Fields */}
+      <div className="grid grid-cols-1 gap-4">
+        <M3TextField
+          label="Storage Path"
+          variant="outlined"
+          shape="squircle"
+          required
+          value={path}
+          onChange={(e) => {
+            setPath(e.target.value);
+            if (validationError) setValidationError(null);
+          }}
+          placeholder="/storage/emulated/0/Documents/report.pdf"
+          helperText="Full path on your host Android device."
+          leadingIcon={<FolderSearch className="h-[18px] w-[18px]" />}
+          tabularNums
+        />
+
+        <M3TextField
+          label="SHA-256 Checksum"
+          variant="outlined"
+          shape="squircle"
+          required
+          value={sha256}
+          onChange={(e) => {
+            setSha256(e.target.value);
+            if (validationError) setValidationError(null);
+          }}
+          placeholder="64-character hexadecimal SHA-256 hash"
+          leadingIcon={<Hash className="h-[18px] w-[18px]" />}
+          tabularNums
+          error={
+            hasInvalidHexChars
+              ? 'Contains non-hexadecimal characters (use 0–9, a–f only).'
+              : undefined
+          }
+          helperText={
+            !hasInvalidHexChars
+              ? isShaValid
+                ? 'Valid 64-character SHA-256 digest ready for verification.'
+                : 'Required for zero-trust bit-for-bit verification.'
+              : undefined
+          }
+          trailingSlot={
+            <span
+              aria-live="polite"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full m3-label-small tabular-nums whitespace-nowrap transition-colors duration-200 ${
+                isShaValid
+                  ? 'bg-success-container text-on-success-container'
+                  : hasInvalidHexChars || hexLength > 64
+                  ? 'bg-error-container text-on-error-container'
+                  : 'bg-surface-high text-on-surface-variant'
+              }`}
+            >
+              {isShaValid && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+              <span>{hexLength} / 64 hex</span>
+            </span>
+          }
+        />
       </div>
 
+      {/* Tonal Validation Banner */}
       {validationError && (
-        <div className="p-2 rounded bg-red-950/40 border border-red-800/60 text-xs text-red-300 flex items-center space-x-1.5">
-          <AlertCircle className="h-3.5 w-3.5 text-red-400 flex-shrink-0" />
-          <span>{validationError}</span>
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 p-3.5 rounded-[18px] bg-error-container text-on-error-container m3-body-small"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span className="font-medium leading-snug">{validationError}</span>
         </div>
       )}
 
-      <div className="flex justify-end space-x-2 pt-1">
-        <button
-          type="button"
-          onClick={() => {
-            setIsOpen(false);
-            setValidationError(null);
-          }}
-          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-lg transition"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs rounded-lg transition shadow-sm"
-        >
-          <Send className="h-3.5 w-3.5" />
-          <span>Request File</span>
-        </button>
+      {/* Action Buttons */}
+      <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-1">
+        <div className="m3-body-small text-on-surface-variant flex items-center gap-2">
+          <span
+            className={`w-2 h-2 rounded-full transition-colors duration-200 ${
+              isReady ? 'bg-success' : 'bg-outline-variant'
+            }`}
+            aria-hidden="true"
+          />
+          <span>
+            {isReady ? 'Ready to send approval prompt' : 'Enter path and 64-hex hash to continue'}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-end gap-2.5">
+          <M3Button variant="tonal" size="md" shape="pill" onClick={handleClose}>
+            Cancel
+          </M3Button>
+          <M3Button
+            type="submit"
+            variant="filled"
+            size="md"
+            shape="pill"
+            disabled={!trimmedPath || !trimmedSha}
+            leadingIcon={<Send className="h-4 w-4" />}
+          >
+            Request File
+          </M3Button>
+        </div>
       </div>
     </form>
   );

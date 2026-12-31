@@ -118,7 +118,7 @@ object VaultNotificationManager {
         val notifSubtitle = if (isLargeFile) "⚠️ Warning: Consumes $sizeStr data. Wi-Fi recommended." else "Requester: ${request.requesterContext} (IP: ${request.requesterIp})"
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID_REQUESTS)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_lazyvault_logo_24)
             .setContentTitle(notifTitle)
             .setContentText(notifSubtitle)
             .setStyle(
@@ -161,7 +161,7 @@ object VaultNotificationManager {
         createNotificationChannels(context)
 
         return NotificationCompat.Builder(context, CHANNEL_ID_TRANSFERS)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_lazyvault_logo_24)
             .setContentTitle("LazyVault: Streaming $filename")
             .setContentText(statusText)
             .setProgress(100, progressPercent, progressPercent == 0)
@@ -183,7 +183,7 @@ object VaultNotificationManager {
         )
 
         return NotificationCompat.Builder(context, CHANNEL_ID_DAEMON)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_lazyvault_logo_24)
             .setContentTitle("LazyVault Active · $deviceName")
             .setContentText("Listening for zero-trust requests ($vaultId)")
             .setOngoing(true)

@@ -202,7 +202,7 @@ No local computer or server needed! Everything runs directly between your Androi
 ```bash
 # Clone the repository
 git clone https://github.com/Akshay-86/LazyVault.git
-cd LazyVault
+cd LazyVault/android
 
 # Build debug APK
 ./gradlew assembleDebug

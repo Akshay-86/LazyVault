@@ -37,9 +37,11 @@ jobs:
           fi
 
       - name: Make Gradle Executable
+        working-directory: android
         run: chmod +x gradlew
 
       - name: Build Release APKs
+        working-directory: android
         env:
           KEYSTORE_PATH: "release-key.jks"
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}

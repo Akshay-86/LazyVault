@@ -1,29 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-
-    <!-- Clean Modern Shield -->
-    <path
-        android:fillColor="#2563EB"
-        android:pathData="M12,2 C7,3.5 4,5.5 4,11.5 C4,17.5 7.8,21.5 12,23 C16.2,21.5 20,17.5 20,11.5 C20,5.5 17,3.5 12,2 Z" />
-
-    <!-- Minimal Lock Shackle -->
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.6"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000"
-        android:pathData="M9.5,11 V9 A2.5,2.5 0 0,1 14.5,9 V11" />
-
-    <!-- Lock Body -->
+    <!-- Single-color white silhouette for notifications & status bar -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M8,11 H16 C16.55,11 17,11.45 17,12 V16 C17,16.55 16.55,17 16,17 H8 C7.45,17 7,16.55 7,16 V12 C7,11.45 7.45,11 8,11 Z" />
-
-    <!-- Keyhole -->
-    <path
-        android:fillColor="#2563EB"
-        android:pathData="M12,13 A1,1 0 1,0 12,15 L12.3,15.8 H11.7 L12,15 Z" />
+        android:pathData="M2.00 4.33 L5.80 8.13 V16.40 A1.80 1.80 0 0 0 7.60 18.20 H15.87 L19.67 22.00 H7.40 C4.42 22.00 2.00 19.58 2.00 16.60 Z M22.00 19.67 L18.20 15.87 V7.60 A1.80 1.80 0 0 0 16.40 5.80 H8.13 L4.33 2.00 H16.60 C19.58 2.00 22.00 4.42 22.00 7.40 Z M12.00 9.00 A3.00 3.00 0 1 0 12.00 15.00 A3.00 3.00 0 1 0 12.00 9.00 Z" />
 </vector>

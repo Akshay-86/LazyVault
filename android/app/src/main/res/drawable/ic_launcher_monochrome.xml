@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 13+ themed icon silhouette; strictly inside 66x66 safe zone x:21..87, y:21..87 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28.00 34.06 L37.88 43.94 V65.44 A4.68 4.68 0 0 0 42.56 70.12 H64.06 L73.94 80.00 H42.04 C34.29 80.00 28.00 73.71 28.00 65.96 Z M80.00 73.94 L70.12 64.06 V42.56 A4.68 4.68 0 0 0 65.44 37.88 H43.94 L34.06 28.00 H65.96 C73.71 28.00 80.00 34.29 80.00 42.04 Z M54.00 46.20 A7.80 7.80 0 1 0 54.00 61.80 A7.80 7.80 0 1 0 54.00 46.20 Z" />
+</vector>
