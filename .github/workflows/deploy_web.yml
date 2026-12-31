@@ -1,0 +1,83 @@
+name: Deploy Web Portal (Firebase Hosting)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build & Deploy to Firebase Hosting
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Web Dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build Web Portal
+        working-directory: web
+        run: npm run build
+
+      - name: Deploy Hosting Sites to Firebase
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LAZYVAULT_NODE }}
+        run: |
+          if [ -z "$FIREBASE_SA" ]; then
+            echo "::error title=Missing Firebase Secret::Repository secret FIREBASE_SERVICE_ACCOUNT_LAZYVAULT_NODE is not set. Add the Firebase service account JSON for project 'lazyvault-node' in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          SA_PATH="${RUNNER_TEMP}/firebase-sa.json"
+          umask 077
+          printf '%s' "$FIREBASE_SA" > "$SA_PATH"
+
+          if ! node -e "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'))" "$SA_PATH" >/dev/null 2>&1; then
+            echo "::error title=Invalid Firebase Secret::FIREBASE_SERVICE_ACCOUNT_LAZYVAULT_NODE is not valid JSON. Verify the full service account key JSON was pasted into GitHub Secrets."
+            exit 1
+          fi
+
+          GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" \
+            npx --yes firebase-tools deploy --only hosting --project lazyvault-node --non-interactive
+
+      - name: Remove Temporary Firebase Credentials
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/firebase-sa.json"
+
+      - name: Write Deployment Summary
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          {
+            echo "## Web Portal Deployed"
+            echo ""
+            echo "| Hosting Site | Live URL |"
+            echo "| --- | --- |"
+            echo "| \`lazyvault\` (Primary Portal) | https://lazyvault.web.app |"
+            echo "| \`lazyvault-node\` (Redirect Alias) | https://lazyvault-node.web.app |"
+            echo ""
+            echo "- **Project:** \`lazyvault-node\`"
+            echo "- **Commit:** \`${SHORT_SHA}\` (\`${COMMIT_SHA}\`)"
+            echo "- **Ref:** \`${REF_NAME}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

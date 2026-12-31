@@ -1,63 +1,97 @@
-# 📱 LazyVault Android Application
+<div align="center">
 
-The native Android mobile edge node for LazyVault. Built with Kotlin, ViewBinding / Material Design 3, and hardware-accelerated WebRTC.
+<img src="../docs/brand/lazyvault-appicon.svg" width="72" alt="LazyVault Logo" />
 
----
+# LazyVault Android Application
 
-## Architecture & Core Philosophy
+Native Android edge node built with **pure Jetpack Compose + Material 3 Expressive** (`material3:1.5.0`) and hardware-accelerated WebRTC.
 
-- **Dormant Edge Architecture**: The phone does **not** run a battery-draining HTTP server. It sleeps until signaled via Cloud Firestore real-time snapshot listeners or Firebase Cloud Messaging (FCM).
-- **Zero In-App Interruptions (System Heads-Up Notifications Only)**: Authorization requests bypass intrusive in-app dialogs or cards, presenting directly as high-priority Android heads-up system notifications (`lazyvault_requests_channel`) with action buttons `[ALLOW]` and `[DENY]`.
-- **Strict 60-Second Auto-Dismissal**: Notification prompts enforce a strict 60s TTL (`NotificationCompat.Builder.setTimeoutAfter` combined with local timers). When a request expires or is cancelled by the client, the notification is immediately dismissed and purged.
-- **Storage Access Framework (SAF)**: Select any internal storage directory or SD card folder via `ACTION_OPEN_DOCUMENT_TREE` with persistable URI permissions and zero invasive root or broad storage permissions. Features recursion depth protection (`depth > 15`) against circular symlinks.
-- **Instant 0ms App Launch (Catalog Caching)**: Directory trees and hashes are cached locally (`catalog_cache.json`). The app loads instantly without re-hashing files on launch; re-indexing runs periodically via WorkManager or on manual request.
-- **In-Memory Mapping Cache**: Fast lookup caching (`cachedUriMap`, `cachedSizeMap`) in `VaultPreferences` prevents UI jank from repeated JSON deserialization during transfer lookups.
+</div>
 
 ---
 
-## Services & Background Execution
+## Architecture & Pure Compose Stack
 
-### 1. 24/7 Background Daemon (`VaultDaemonService`)
-- Runs as a low-power foreground service with `FOREGROUND_SERVICE_TYPE_DATA_SYNC` and `PARTIAL_WAKE_LOCK`.
-- Listens continuously to Cloud Firestore request collections (`WAITING_FOR_APPROVAL`), ensuring immediate heads-up alerts even when the device is locked, screen is off, or aggressive OEM battery managers (MIUI, ColorOS, OneUI) are active.
+LazyVault Android has **zero** legacy UI dependencies — no Compose Material 2, no AppCompat, no ViewBinding, and no XML layouts. `MainActivity.kt` extends `ComponentActivity` with `enableEdgeToEdge()` and renders the entire app through a 4-tab floating pill dock (**`Home`**, **`Files`**, **`Activity`**, **`Security`**).
 
-### 2. User-Initiated Data Transfer (Android 14+ UIDT Compliance)
-- Integrates with Android 14's User-Initiated Data Transfer (`DataTransferJobService`).
-- Configures `JobScheduler.setUserInitiated(true)` with required `builder.setEstimatedNetworkBytes(estimatedBytes, -1L)` to prevent `IllegalArgumentException` on API 34+.
-- Provides mandatory user notifications via `setNotification()` with `JOB_END_NOTIFICATION_POLICY_REMOVE`.
+### Verified Toolchain & Versions (`gradle/libs.versions.toml`, `app/build.gradle.kts`)
+- **AGP**: `9.4.1` · **Kotlin**: `2.2.10` · **JDK**: `17`
+- **SDK**: `minSdk 26` · `targetSdk 34` · `compileSdk 37`
+- **Compose BOM**: `2026.09.00` · **Material 3 Expressive**: `androidx.compose.material3:1.5.0`
+- **WebRTC**: `io.dyte:webrtc:0.120.2` · **QR**: `com.google.zxing:core:3.5.3`
+- **Cloud**: `firebase-messaging:24.0.0`, `firebase-firestore-ktx:25.0.0`, `work-runtime-ktx:2.9.0`, `okhttp:4.12.0`
 
-### 3. Foreground Data Transfer Service (`ForegroundDataTransferService`)
-- Fallback streaming service with `FOREGROUND_SERVICE_TYPE_DATA_SYNC`.
-- Manages concurrent transfers via `ConcurrentHashMap<String, Job>` and an `AtomicInteger` active transfer counter.
-- Reference-counted `WakeLock` (`PARTIAL_WAKE_LOCK`) and `WifiLock` (`WIFI_MODE_FULL_HIGH_PERF`) acquired on transition `0 -> 1` and released on `0`.
-- Safe lifecycle termination via `stopSelf(startId)` once all active transfers complete.
-
-### 4. Broadcast Action Receiver (`TransferActionReceiver`)
-- Handles notification action intents: `com.akshay.lazyvault.ACTION_ALLOW` and `com.akshay.lazyvault.ACTION_DENY`.
-- Uses `val pendingResult = goAsync()` with `pendingResult.finish()` in `finally` to ensure asynchronous network decision dispatch to the broker completes before the process can be killed by the OS.
-
-### 5. Periodic Catalog Indexer (`CatalogIndexWorker`)
-- WorkManager `CoroutineWorker` scheduled every 15 minutes (`PeriodicWorkRequestBuilder<CatalogIndexWorker>`).
-- Automatically scans storage, updates root Merkle hashes, and synchronizes the catalog to both Cloud Firestore and any configured REST broker.
+### Source Structure (`app/src/main/java/com/akshay/lazyvault/`)
+```text
+├── MainActivity.kt              # ComponentActivity, enableEdgeToEdge, 4-tab floating pill nav
+├── data/
+│   └── Models.kt                # CatalogItem, ConnectedClient, TransferRequest, AuditLogEntry
+├── engine/
+│   └── TransferEngine.kt        # Hardened WebRTC P2P + 64 KB streaming AES-256-GCM relay
+├── net/
+│   ├── FirebaseVaultManager.kt  # Cloud Firestore catalog sync, signaling & request listeners
+│   └── VaultApiClient.kt        # Optional REST broker HTTP client
+├── service/
+│   ├── VaultDaemonService.kt            # 24/7 foreground dataSync listener
+│   ├── ForegroundDataTransferService.kt # Reference-counted WakeLock/WifiLock FGS fallback
+│   ├── DataTransferJobService.kt        # Android 14+ UIDT JobService
+│   ├── TransferActionReceiver.kt        # [ALLOW]/[DENY] broadcast receiver with goAsync()
+│   ├── VaultNotificationManager.kt      # Heads-up request & throttled progress notifications
+│   └── LazyVaultFirebaseMessagingService.kt # FCM wake push handler
+├── storage/
+│   ├── VaultPreferences.kt      # Vault settings, URI/size caches, audit log persistence
+│   └── VaultStorageManager.kt   # SAF directory traversal, SHA-256 hashing, catalog_cache.json
+├── ui/
+│   ├── theme/                   # Color.kt, Motion.kt, Shape.kt, Theme.kt, Type.kt
+│   ├── components/              # LazyVaultLogo.kt, M3Components.kt
+│   ├── state/                   # VaultUiState.kt & VaultUiActions
+│   ├── screens/                 # VaultHomeScreen, VaultFilesScreen, ActivityScreen, SecuritySettingsScreen
+│   └── dialogs/                 # VaultDialogs.kt (FileActions, QR, Password, Expiry, Regenerate)
+└── worker/
+    └── CatalogIndexWorker.kt    # Periodic WorkManager indexer
+```
 
 ---
 
-## High-Throughput WebRTC Engine (`TransferEngine.kt`)
+## Brand Assets, Adaptive Icons & Theming
 
-- **Direct P2P DataChannel Streaming**: Uses hardware-accelerated WebRTC DataChannels (`io.dyte:webrtc`) with STUN hole-punching (Google & Cloudflare STUN servers).
-- **Cooperative Flow Control**: 1MB low-watermark buffer backpressure threshold and 32-chunk cooperative pacing (`delay(1)` every 2MB) prevent UDP buffer saturation and ICE consent dropouts (RFC 7675) at high LAN speeds (>130 MB/s).
-- **Verified Send Byte Tracking**: Ensures `bytesSent` only advances upon confirmed DataChannel acceptance, avoiding premature EOF packets on stalled connections.
-- **Leak-Proof Resource Management**: Guaranteed disposal of `PeerConnectionFactory`, `PeerConnection`, `DataChannel`, and Firestore ICE candidate listeners in centralized `finally` blocks across all paths.
-- **Thread-Safe Initialization**: `TransferEngine.initWebRtc(context)` singleton guard prevents duplicate JNI initializations.
+- **Adaptive Launcher Icon** (`res/mipmap-anydpi-v26/ic_launcher.xml`, `ic_launcher_round.xml`): Uses `ic_launcher_background.xml` (Iris Indigo gradient) and `ic_launcher_foreground.xml` (Split-Vault Bridge mark strictly inside the 66×66 safe zone).
+- **Android 13+ Themed Monochrome Icon**: Both launcher XMLs wire `<monochrome>` to `res/drawable/ic_launcher_monochrome.xml` for wallpaper-tinted system icons.
+- **24dp Notification Silhouette**: `VaultNotificationManager.kt` uses `R.drawable.ic_lazyvault_logo_24` across notification surfaces.
+- **Material 3 Expressive Theming (`ui/theme/`)**:
+  - Light / Dark / System modes with automatic edge-to-edge status & navigation bar luminance.
+  - **Android 12+ Dynamic Color** toggle (`dynamicLightColorScheme` / `dynamicDarkColorScheme`).
+  - **5 curated seed presets** matching the web portal (`Iris Indigo`, `Ocean Teal`, `Terracotta`, `Forest Sage`, `Electric Berry`) plus custom hex seed & chroma scaling via pure Kotlin WCAG AA tonal palette generation.
 
 ---
 
-## Ephemeral Zero-Trust Relay Fallback
+## Core Philosophy & Background Execution
 
-- **On-the-Fly AES-256-GCM Encryption**: Generates dynamic single-use 256-bit AES keys with 12-byte IVs.
-- **16-Byte Auth Tag Propagation**: Automatically extracts the 16-byte authentication tag from ciphertext (`copyOfRange(size - 16, size)`) and populates `authTagB64` across both REST broker and serverless Cloud Firestore chunk uploads.
-- **Memory & Quota Circuit Breaker**: Enforces a strict 50MB ceiling (`MAX_RELAY_FILE_SIZE_BYTES`) for cloud chunk relays. If direct WebRTC P2P is blocked by carrier symmetric NAT for files >50MB, the transfer fails safely and cleanly to protect mobile heap memory and Firestore write quotas.
-- **Cellular Data Allowance Warnings**: Android system heads-up notifications highlight `⚠️ Large File (X GB) — Wi-Fi Recommended` for any request $\ge 100\text{ MB}$.
+- **Dormant Edge Node**: No always-on HTTP server. Sleeps until signaled via Cloud Firestore snapshot listeners (`VaultDaemonService`) or FCM wake pushes (`LazyVaultFirebaseMessagingService`).
+- **Heads-Up Notifications Only**: Requests bypass intrusive in-app banners and appear strictly as high-priority system notifications with `[ALLOW]` / `[DENY]` actions and a strict 60s TTL.
+- **Android 14+ UIDT (`DataTransferJobService`)**: Uses `setUserInitiated(true)` with `setEstimatedNetworkBytes`, `ConcurrentHashMap<Int, Job>`, clean `onStopJob` cancellation, 350ms progress throttling, and guaranteed `jobFinished(params, false)` on owned exit paths.
+- **Foreground Transfer Service (`ForegroundDataTransferService`)**:
+  - `FOREGROUND_SERVICE_TYPE_DATA_SYNC` fallback with `ConcurrentHashMap<String, Job>`.
+  - Uses **`WifiManager.WIFI_MODE_FULL_LOW_LATENCY`** on Android 10+ (API 29+) and `WIFI_MODE_FULL_HIGH_PERF` below Q.
+  - Independent `WakeLock` / `WifiLock` acquire/release, `latestStartId`-safe `stopSelf()`, duplicate active `requestId` cancellation guard, and atomic 350ms notification progress throttling.
+- **Broadcast Action Receiver (`TransferActionReceiver`)**:
+  - Handles `ACTION_ALLOW` and `ACTION_DENY` using a **bounded idempotency set** (`MAX_HANDLED_REQUESTS = 300`) so rapid double-taps cannot dispatch duplicate transfers.
+  - Runs async broker/Firestore updates inside `goAsync()` with `withTimeoutOrNull(7_000L)` and guaranteed `pendingResult.finish()` in `finally` to prevent ANRs.
+- **Storage Access Framework & Instant Launch**: Uses `ACTION_OPEN_DOCUMENT_TREE` with local `catalog_cache.json` caching and periodic `CatalogIndexWorker` indexing.
+
+---
+
+## Hardened Transfer Engine (`TransferEngine.kt`)
+
+### Direct WebRTC P2P DataChannel
+- **Event-Driven Backpressure**: Replaces busy-spin loops with `Channel<Unit>(Channel.CONFLATED)` signaling (`bufferedStateSignal` & `channelStateSignal`), `byteBuffer.rewind()` retries, and stall timeouts.
+- **Buffer Drain & Integrity**: Drains `bufferedAmount()` before and after sending the `EOF` JSON frame (`{ type: "EOF", sha256, totalBytes }`), supports **0-byte empty files** and unknown-size SAF streams, and guards `PeerConnection` disposal with `pcLock` / `pcClosed` across all exit paths.
+- **Cancellation Safety**: Propagates `CancellationException` and checks `fetchRequestStatus()` before starting any relay fallback so cancelled/expired/rejected requests never waste cellular data uploading a relay blob.
+
+### Streaming Ephemeral Relay Fallback
+- **64 KB Streaming AES-256-GCM to `cacheDir`**: Streams encrypted ciphertext directly into a temporary file under `context.cacheDir` (`lv_relay_*.enc`), avoiding 2× 50 MB RAM heap spikes, then uploads to REST or Firestore chunks and deletes/zeros temporary files, keys, IVs, and buffers in `finally`.
+- **Auth Tag Propagation**: Extracts the 16-byte GCM tag (`authTagB64`) alongside the ephemeral 256-bit key and 12-byte IV.
+- **50 MB Circuit Breaker & 100 MB Alert**: Enforces `MAX_RELAY_FILE_SIZE_BYTES = 50 MB` for cloud relays; files ≥ 100 MB (`LARGE_FILE_THRESHOLD_BYTES`) display `⚠️ Large File — Wi-Fi Recommended` alerts before `[ALLOW]`.
 
 ---
 
@@ -67,34 +101,34 @@ The native Android mobile edge node for LazyVault. Built with Kotlin, ViewBindin
 |---|---|
 | `INTERNET` | Cloud Firestore, WebRTC signaling, STUN, and relay streams |
 | `ACCESS_NETWORK_STATE` | Network state detection for WorkManager and WebRTC |
-| `ACCESS_WIFI_STATE` | Safe Wi-Fi manager queries and high-performance Wi-Fi locks |
+| `ACCESS_WIFI_STATE` | Safe Wi-Fi manager queries and low-latency Wi-Fi locks |
 | `POST_NOTIFICATIONS` | Android 13+ heads-up transfer request notifications |
 | `WAKE_LOCK` | CPU wake locks during active file transfer streaming |
 | `FOREGROUND_SERVICE` | Running foreground services on Android 9+ |
-| `FOREGROUND_SERVICE_DATA_SYNC` | Android 14+ foreground service data sync type |
+| `FOREGROUND_SERVICE_DATA_SYNC` | Android 14+ foreground service `dataSync` type |
 | `RUN_USER_INITIATED_JOBS` | Android 14+ User-Initiated Data Transfer (UIDT) |
 
 ---
 
-## Building the APK Locally
+## Building Locally
 
-### Prerequisites
-- Android Studio Ladybug / Meerkat or Android SDK (API 34+)
-- JDK 17 (Temurin recommended)
+All Gradle files live strictly inside `android/`. From the repository root:
 
 ```bash
+cd android
+
 # Debug APK
 ./gradlew assembleDebug
 
-# Run Unit Tests
+# Unit tests
 ./gradlew test
 
-# Multi-Architecture Release APKs
+# Multi-ABI release APKs (also automated via ../.github/workflows/pre_build.yml)
 ./gradlew assembleRelease
 ```
 
-Generated APKs are located at `android/app/build/outputs/apk/`:
-- `app-arm64-v8a-release.apk` (~20 MB): Modern 64-bit Android devices (Recommended)
-- `app-armeabi-v7a-release.apk` (~17 MB): 32-bit legacy devices
-- `app-x86_64-release.apk` (~23 MB): Emulators & ChromeOS
-- `app-universal-release.apk` (~50 MB): All-in-one fallback
+Release outputs are written to `android/app/build/outputs/apk/release/`:
+- `app-arm64-v8a-release.apk` — Modern 64-bit Android devices (Recommended)
+- `app-armeabi-v7a-release.apk` — Legacy 32-bit devices
+- `app-x86_64-release.apk` — Emulators & ChromeOS
+- `app-universal-release.apk` — All-in-one fallback

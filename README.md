@@ -1,33 +1,42 @@
-# ⚡ LazyVault: On-Demand, Zero-Trust Mobile Storage Node
+<div align="center">
 
-[![Android 14+](https://img.shields.io/badge/Android-14%2B%20(API%2034%2B)-brightgreen?logo=android)](android/)
-[![Firebase Serverless](https://img.shields.io/badge/Firebase-Spark%20Plan%20(Free%20Tier)-orange?logo=firebase)](https://firebase.google.com/)
-[![WebRTC P2P](https://img.shields.io/badge/WebRTC-DataChannel%20P2P-blue?logo=webrtc)](web/)
-[![Security](https://img.shields.io/badge/Security-AES--256--GCM%20%7C%20SHA--256-blueviolet)](#7-security-architecture--threat-model)
-[![Pre-Builds](https://img.shields.io/badge/Release-Automated%20Pre--Builds-success?logo=githubactions)](.github/workflows/pre_build.yml)
+<img src="docs/brand/lazyvault-appicon.svg" width="96" alt="LazyVault Logo" />
 
-> **Zero-Trust, Hardware-Backed Asynchronous Edge Storage.**  
-> Your Android phone is **NOT** an always-on, battery-draining server. It is an asynchronously leased, dormant, lazy node that only wakes up to fulfill human-authorized, end-to-end encrypted file transfers.
+# LazyVault
+
+**Zero-Trust, On-Demand Mobile Storage Node — Pure Material 3 Expressive**
+
+Your Android phone is **not** an always-on, battery-draining server. It is a dormant, human-authorized edge node that wakes only to stream end-to-end encrypted files directly over WebRTC DataChannels or a single-use encrypted relay.
+
+[![Material 3 Expressive](https://img.shields.io/badge/Design-Material%203%20Expressive-5B4CE6)](web/)
+[![Pure Jetpack Compose](https://img.shields.io/badge/Android-Pure%20Jetpack%20Compose%20(M3%201.5.0)-3DDC84?logo=jetpackcompose&logoColor=white)](android/)
+[![Zero-Trust WebRTC](https://img.shields.io/badge/Transport-Zero--Trust%20WebRTC%20%7C%20AES--256--GCM-4A3CD1?logo=webrtc&logoColor=white)](#7-security-architecture--threat-model)
+[![Live Portal](https://img.shields.io/badge/Portal-lazyvault.web.app-695BF0?logo=firebase&logoColor=white)](https://lazyvault.web.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-informational)](LICENSE)
+
+[Live Web Portal](https://lazyvault.web.app) · [Pre-Build APKs](.github/workflows/pre_build.yml) · [Android Docs](android/README.md) · [Web Docs](web/README.md) · [CLI Docs](cli/README.md)
+
+</div>
 
 ---
 
 ## 1. Executive Summary & Core Philosophy
 
-Traditional remote storage solutions require running an always-on server, keeping ports forwarded, paying for cloud storage buckets, or draining an Android phone's battery with continuous background servers. 
+Traditional remote storage solutions require running an always-on server, forwarding ports, paying for cloud storage buckets, or draining an Android phone's battery with continuous background servers.
 
 **LazyVault flips this paradigm:**
 1. **100% Serverless on Firebase (Free Tier / Spark Plan)**: Uses Cloud Firestore for real-time signaling and request state machines, and Firebase Hosting for the web client. **Zero dedicated cloud compute or VMs required.**
 2. **Cloud Holds Metadata Only**: Cloud Firestore stores only directory structures, file sizes, and cryptographic SHA-256 hashes. **Zero persistent file bytes ever touch the cloud.**
 3. **Dormant Edge Node**: The Android device remains asleep until a transfer request is created.
-4. **Explicit Human Authorization**: Every transfer request triggers an Android heads-up notification prompt. Files are **NEVER** served without an explicit human tap on `[ALLOW]`.
-5. **Direct P2P Data Streaming**: Browser clients connect directly to the phone over **WebRTC DataChannels**. Binary data streams at full local/peer speed directly into browser memory and downloads to disk without consuming intermediate server bandwidth.
-6. **Integrity Guaranteed**: Every downloaded payload is streamed through Web Crypto SHA-256 verification and matched against the vault catalog before writing to disk.
+4. **Explicit Human Authorization**: Every transfer request triggers an Android heads-up notification prompt. Files are **never** served without an explicit human tap on `[ALLOW]`.
+5. **Direct P2P Data Streaming**: Browser clients connect directly to the phone over **WebRTC DataChannels**. Binary data streams at full peer speed directly into browser memory and downloads to disk without consuming intermediate server bandwidth.
+6. **Integrity Guaranteed**: Every downloaded payload is streamed through SHA-256 verification (Web Crypto API with pure TypeScript fallback for non-secure HTTP LAN) and matched against the vault catalog before saving to disk.
 
 ---
 
 ## 2. System Architecture
 
-```
+```text
 +---------------------------------------------------------------------------------------------------------+
 |                                        LAZYVAULT ARCHITECTURE                                           |
 +---------------------------------------------------------------------------------------------------------+
@@ -58,14 +67,14 @@ Traditional remote storage solutions require running an always-on server, keepin
               |<---------------------------------------|                                        |
               |                                                                                 |
               |<<<<<<<<<<<<<<<<<< 7. Direct P2P Binary Stream (64KB chunks) <<<<<<<<<<<<<<<<<<<<|
-              |  (Web Crypto SHA-256 Verification -> Auto Browser Download)                     |
+              |  (Streaming SHA-256 Verification -> Auto Browser Download)                      |
               |                                                                                 |
    [PATH B: Ephemeral Encrypted Relay (Headless CI/CD / Symmetric NAT)]                         |
               |                                        |  8. PUT Ciphertext (AES-256-GCM)       |
               |                                        |<---------------------------------------|
-              |                                        |  9. Submit Ephemeral Key + IV          |
+              |                                        |  9. Submit Ephemeral Key + IV + Tag    |
               |                                        |<---------------------------------------|
-              | 10. GET Ciphertext + Ephemeral Key     |  (Single-Use Immediate Purge)          |
+              | 10. GET Ciphertext + Ephemeral Key     |  (Single-Use Purge After Verification) |
               |<---------------------------------------|                                        |
               | 11. Local Decrypt + SHA-256 Match      X (Zero persistent cloud storage)        |
               |     Exit 0 on success                  |                                        |
@@ -73,199 +82,157 @@ Traditional remote storage solutions require running an always-on server, keepin
 
 ---
 
-## 3. Key Capabilities
+## 3. Brand Assets
 
-### 🛡️ Zero-Trust Security Controls
-* **Passcode Protection**: Vaults can be locked with a custom access passcode. Passcodes are hashed with SHA-256 and verified client-side via a cryptographic password gate before granting access to file listings.
-* **Vault Expiration (TTL)**: Configurable lease lifetimes (1 Hour, 24 Hours, 7 Days, or Never). Expired vaults are locked automatically.
-* **1-Tap Revocation**: Tapping **"Revoke & Regenerate"** instantly rotates the Vault ID and wipes previous authorization tokens.
-* **Live Audit Log**: Every transfer request, whether approved or rejected, is permanently recorded in local device storage with timestamp, requester context, transport type, and decision.
+Canonical **Split-Vault Bridge** vector marks live in [`docs/brand/`](docs/brand/) and share exact path geometry across Web and Android:
 
-### 📱 Android 14+ (API 34+) Compliance & Background Daemon
-* **24/7 Background Daemon Service (`VaultDaemonService`)**: Runs as a low-overhead foreground service (`FOREGROUND_SERVICE_TYPE_DATA_SYNC` with `PARTIAL_WAKE_LOCK`), ensuring instantaneous heads-up approval notifications even when the app is minimized, the screen is locked, or aggressive OEM battery optimizers (ColorOS, Realme UI, MIUI) are active.
-* **User-Initiated Data Transfer (UIDT)**: Uses Android 14's `JobScheduler` UIDT pipeline (`jobInfo.setUserInitiated(true)`) to prevent the OS from killing active transfers when the phone's screen locks.
-* **Storage Access Framework (SAF)**: Select any directory on device internal storage or SD card (`ACTION_OPEN_DOCUMENT_TREE`) without requesting invasive root or legacy broad storage permissions.
-* **Instant 0ms App Launch (Catalog Caching)**: Directory trees and hashes are cached locally (`catalog_cache.json`). The app loads immediately without re-hashing hundreds of files on every activity change. Re-indexing only runs when files change or when explicitly requested.
-* **Zombie Request Auto-Purge**: All transfer requests feature a strict 60-second time-to-live (TTL). If a request expires or the browser modal is closed, it is automatically marked `EXPIRED` or `CANCELLED` and silently suppressed.
-
-### 🌐 High-Performance WebRTC Binary Pipeline & Global Discovery
-* **Chunked Streaming**: Files are sliced into 64KB binary frames and streamed over an SCTP `RTCDataChannel`.
-* **Cooperative Flow Control & Backpressure**: 1MB low-watermark threshold and cooperative 32-chunk pacing (`delay(1)` every 2MB) prevent UDP socket buffer saturation, ensuring WebRTC ICE consent keep-alives survive at speeds exceeding 130 MB/s.
-* **Multi-STUN Global Discovery**: Streamlined to Google (`stun.l.google.com:19302`) and Cloudflare (`stun.cloudflare.com:3478`) STUN infrastructure for maximum peer-to-peer NAT traversal without candidate flooding.
-* **Automated Client Integrity Verification**: Files are piped through browser `crypto.subtle.digest('SHA-256')` as they arrive, guaranteeing bit-perfect authenticity before initiating download.
-
-### 🛡️ Large File Transfer & Safety Safeguards (1 GB+ Protection)
-* **Direct WebRTC P2P for Big Files**: Direct peer-to-peer streaming operates without arbitrary file size limits (from 1 MB to 10+ GB), reading through a continuous 64KB buffer using under 4 MB of device RAM.
-* **Memory & Quota Circuit Breaker**: The cloud chunk relay fallback enforces a strict 50 MB limit (`MAX_RELAY_FILE_SIZE_BYTES`). If WebRTC is blocked by cellular carrier NAT on a large file (>50 MB), the transfer fails safely and cleanly rather than attempting to buffer gigabytes into mobile RAM (preventing `OutOfMemoryError`) or exhausting daily Firestore document write quotas.
-* **Cellular Data Allowance Warnings**: Android system heads-up notifications highlight `⚠️ Large File (X GB) — Wi-Fi Recommended` for any request $\ge 100\text{ MB}$, ensuring device owners do not inadvertently exhaust cellular mobile data.
-* **Web Portal Badges & Advisory**: Files $\ge 100\text{ MB}$ in the catalog display a `Large P2P` pill badge and prompt users in the download modal to verify the host phone is awake and on Wi-Fi for maximum throughput.
+| Asset | File | Purpose |
+|---|---|---|
+| **App Icon** | [`docs/brand/lazyvault-appicon.svg`](docs/brand/lazyvault-appicon.svg) | Full-bleed Iris Indigo gradient square mark (launcher icon, hero headers) |
+| **Color Mark** | [`docs/brand/lazyvault-logo.svg`](docs/brand/lazyvault-logo.svg) | Transparent `#5B4CE6` vector mark (web favicon, headers, light/dark surfaces) |
+| **Monochrome Mark** | [`docs/brand/lazyvault-logo-mono.svg`](docs/brand/lazyvault-logo-mono.svg) | Single-color `currentColor` silhouette (Android 13+ themed icon, notification icon, tintable UI) |
 
 ---
 
-## 4. Repository Monorepo Structure
+## 4. Key Capabilities
 
-```
+### 🌐 Web Portal — Material 3 Expressive Redesign (`web/`)
+* **Material 3 Expressive (M3E) System**: Rebuilt around Google Sans Flex (with `ROND` axis), Roboto Flex, and JetBrains Mono variable fonts, powered by semantic CSS custom properties (`src/styles/tokens.css`) and dynamic tonal palette math (`src/theme/theme.ts`).
+* **Full Theme Studio**: Light / Dark / System appearance modes, **5 expressive seed presets** (`Iris Indigo`, `Ocean Teal`, `Terracotta`, `Forest Sage`, `Electric Berry`), custom hex seed input, **Font Roundness (ROND)** slider, and **Surface Vibrancy** slider — persisted locally with anti-FOUC bootstrap before first paint.
+* **Organic Shapes & Living Backdrop**: 10 morphing M3E shapes (`clover`, `cookie-7`, `cookie-9`, `cookie-12`, `flower`, `arch`, `gem`, `squircle`, `pill`, `circle`) and ambient radial backdrop drift across **both** the Connect screen and the connected Vault Files workspace (translucent tonal stepping cards, staggered spring entrances, keyed view swaps, and full `@media (prefers-reduced-motion: reduce)` compliance).
+* **Expressive Controls**: Multi-browse 5-step workflow `M3Carousel`, `M3SplitButton` download/share actions, `M3ConnectedButtonGroup` view toggles (`Table` / `Bento Grid` and workspace filters), `M3Switch` (**Show SHA-256**), and `M3Slider` (**Min size** filter).
+* **Hardened WebRTC + Relay Pipeline**:
+  * FIFO chunk ordering via `messageChain` for async `Blob` frames, SDP/ICE deduplication & race guards, and 5s transient disconnect / 250ms `onclose` grace timers.
+  * Windowed EMA throughput & ETA display, **0-byte empty-file support**, truncated-transfer detection, and strict case-insensitive SHA-256 verification against both catalog and device-reported hashes.
+  * Strict AES-256-GCM relay validation (32-byte key, ≥12-byte IV, ≥16-byte ciphertext/auth tag) with key/IV zeroization, bounded Firestore chunk fetches (`concurrency = 6`), deferred single-use purge until verified download, and 60s `ObjectURL` revocation.
+
+### 📱 Android App — Pure Jetpack Compose + Material 3 Expressive (`android/`)
+* **Zero Legacy UI Stack**: Rebuilt from the ground up with **pure Jetpack Compose + Material 3 Expressive** (`androidx.compose.material3:1.5.0`, Compose BOM `2026.09.00`, AGP `9.4.1`, Kotlin `2.2.10`, `minSdk 26`, `targetSdk 34`, `compileSdk 37`) on `ComponentActivity` + `enableEdgeToEdge()`. **Zero Compose Material 2, zero AppCompat, zero ViewBinding, zero XML layouts.**
+* **4-Tab Floating Pill Navigation**: Sleek floating bottom dock switching smoothly between **`Home`**, **`Files`**, **`Activity`**, and **`Security`**.
+* **Dynamic Color & Adaptive Branding**: Supports **Android 12+ Dynamic Color**, the same **5 curated seed presets** (`Iris Indigo`, `Ocean Teal`, `Terracotta`, `Forest Sage`, `Electric Berry`), custom hex/chroma overrides, **adaptive launcher icons with Android 13+ themed monochrome layer**, and a crisp 24dp notification silhouette (`ic_lazyvault_logo_24`).
+* **Hardened Transfer Engine & Services**:
+  * Event-driven `Channel(CONFLATED)` DataChannel backpressure (zero busy-spin), `buffer` drain before/after `EOF`, 0-byte support, and cancelled-request guard before uploading any relay fallback.
+  * **64 KB streaming AES-256-GCM relay encryption** to `cacheDir` temporary files (avoiding 2× 50 MB RAM spikes) with key/IV/buffer zeroing and cleanup in `finally`.
+  * `WIFI_MODE_FULL_LOW_LATENCY` lock on Android 10+ (API 29+), `VaultDaemonService` foreground listener, Android 14+ UIDT `DataTransferJobService`, `TransferActionReceiver` with bounded idempotency (300 entries) and `goAsync()` timeout guard (`7s`), and 350ms progress notification throttling.
+* **Storage Access Framework (SAF) & Instant Launch**: Folder selection via `ACTION_OPEN_DOCUMENT_TREE` with local catalog caching (`catalog_cache.json`) and periodic `CatalogIndexWorker` sync.
+
+### 🛡️ Zero-Trust Security Controls & Large File Safeguards
+* **Passcode Protection**: Vaults can be locked with a custom passcode (SHA-256 hashed and verified client-side before exposing file listings).
+* **Vault Expiration (TTL)**: Configurable lease lifetimes (1 Hour, 24 Hours, 7 Days, or Permanent). Expired vaults lock automatically.
+* **1-Tap Revocation**: **"Revoke & Regenerate"** rotates the Vault ID and invalidates previous authorization tokens.
+* **Live Audit Log**: Every transfer request (approved, completed, rejected, expired, failed) is logged locally with timestamp, requester context, transport type, and decision.
+* **1 GB+ P2P & 50 MB Relay Circuit Breaker**: Direct WebRTC P2P streams continuous 64 KB frames with no arbitrary size cap. The cloud relay enforces a strict 50 MB ceiling (`MAX_RELAY_FILE_SIZE_BYTES`) to prevent mobile OOM errors and quota exhaustion. Files ≥ 100 MB display `Large P2P` badges on the web portal and `⚠️ Large File — Wi-Fi Recommended` alerts in Android heads-up notifications.
+
+---
+
+## 5. Repository Monorepo Structure
+
+Android Gradle files live strictly inside [`android/`](android/) (duplicate root Gradle files have been removed).
+
+```text
 LazyVault/
 ├── .github/
 │   └── workflows/
-│       └── pre_build.yml          # GitHub Actions automated release pipeline
-├── android/                       # Native Android Application (Kotlin, Gradle)
+│       ├── pre_build.yml              # Automated Android Pre_Builds APK release
+│       └── deploy_web.yml             # Automated Firebase Hosting web deployment
+├── docs/
+│   └── brand/                         # Canonical Split-Vault Bridge vector marks
+│       ├── lazyvault-appicon.svg
+│       ├── lazyvault-logo.svg
+│       └── lazyvault-logo-mono.svg
+├── android/                           # Pure Jetpack Compose + M3E Android node
 │   ├── app/
-│   │   ├── build.gradle.kts       # Multi-ABI splits, release signing, dependencies
-│   │   └── src/main/java/com/akshay/lazyvault/
-│   │       ├── MainActivity.kt    # Main UI, QR code generator, audit log, vault setup
-│   │       ├── engine/            # WebRTC and relay transfer execution engine
-│   │       ├── net/               # Firebase Firestore manager and API clients
-│   │       ├── service/           # UIDT JobService, FCM listener, ActionReceiver
-│   │       └── storage/           # SAF file manager, catalog cache, preferences
-│   └── README.md                  # Android documentation
-├── backend/                       # Request Broker & Ephemeral Relay (Node.js, Express, TypeScript, WebSocket)
+│   │   ├── build.gradle.kts           # Multi-ABI splits, signing, Compose M3E deps
+│   │   └── src/main/
+│   │       ├── AndroidManifest.xml
+│   │       ├── java/com/akshay/lazyvault/
+│   │       │   ├── MainActivity.kt    # ComponentActivity + enableEdgeToEdge + 4-tab pill nav
+│   │       │   ├── data/              # Catalog, client, request, audit models
+│   │       │   ├── engine/            # Hardened WebRTC & streaming relay TransferEngine
+│   │       │   ├── net/               # FirebaseVaultManager & VaultApiClient
+│   │       │   ├── service/           # Daemon, UIDT Job, FGS, ActionReceiver, Notifications
+│   │       │   ├── storage/           # SAF manager, catalog cache, preferences
+│   │       │   ├── ui/
+│   │       │   │   ├── theme/         # Color, Motion, Shape, Theme, Type (M3E)
+│   │       │   │   ├── components/    # LazyVaultLogo, M3Components
+│   │       │   │   ├── state/         # VaultUiState & VaultUiActions
+│   │       │   │   ├── screens/       # Home, Files, Activity, SecuritySettings
+│   │       │   │   └── dialogs/       # FileActions, QR, Password, Expiry, Regenerate
+│   │       │   └── worker/            # Periodic CatalogIndexWorker
+│   │       └── res/                   # Adaptive/monochrome launcher icons & 24dp silhouette
+│   ├── gradle/libs.versions.toml      # Version catalog (AGP 9.4.1, Kotlin 2.2.10, M3 1.5.0)
+│   └── README.md                      # Android documentation
+├── web/                               # Material 3 Expressive React + Vite portal
+│   ├── public/
+│   │   └── favicon.svg                # Split-Vault Bridge favicon
 │   ├── src/
-│   │   ├── index.ts               # Express & WebSocket server, rate limiting, graceful shutdown
-│   │   ├── store.ts               # Catalog store, request state machine, device persistence
-│   │   ├── relay.ts               # Zero-trust single-use ephemeral relay service
-│   │   ├── routes/                # Catalog, request, signaling, relay, device, vault routes
-│   │   └── middleware/            # Multi-tier sliding-window rate limiters
-│   ├── package.json               # Backend dependencies & npm scripts (build, test, dev)
-│   └── tsconfig.json              # TypeScript compiler configuration
-├── web/                           # Web Dashboard (React, TypeScript, Tailwind CSS, Vite)
+│   │   ├── App.tsx                    # Connect hero, workflow carousel, Vault workspace
+│   │   ├── firebase.ts                # Cloud Firestore web initialization
+│   │   ├── webrtc.ts                  # Hardened WebRTC DataChannel receiver
+│   │   ├── styles/tokens.css          # M3E semantic design tokens & type scale
+│   │   ├── theme/theme.ts             # Dynamic seed palette generator & ThemeProvider
+│   │   ├── utils/                     # Streaming SHA-256 crypto & clipboard helpers
+│   │   └── components/
+│   │       ├── m3/                    # Shapes.tsx, Primitives.tsx, LazyVaultLogo.tsx
+│   │       └── ...                    # Header, CatalogTable, TransferModal, PasswordGate, etc.
+│   └── README.md                      # Web portal documentation
+├── backend/                           # Self-hosted Request Broker & Ephemeral Relay (Node/TS/WS)
 │   ├── src/
-│   │   ├── App.tsx                # Main catalog browser, validation & status screens
-│   │   ├── firebase.ts            # Cloud Firestore web initialization
-│   │   ├── webrtc.ts              # WebRTC DataChannel receiver and SHA-256 validator
-│   │   └── components/            # PasswordGate, TransferModal, CatalogTable, ErrorBoundary
-│   └── README.md                  # Web portal documentation
-├── cli/                           # Headless CI/CD Client (Python 3 Firestore & REST relay client)
-│   ├── lazyvault-get.py           # Zero-trust dual-engine CLI client
-│   ├── test_e2e.py                # Automated CLI integration test suite
-│   └── README.md                  # Comprehensive CLI documentation
-├── scripts/                       # Testing & simulation tools
-│   ├── e2e_test.py                # Full system end-to-end simulation runner
-│   └── simulate_phone.py          # Interactive terminal mobile node emulator
-├── cicd_pipeline_test.py          # CI/CD zero-trust pipeline integration simulator
-├── firebase.json                  # Firebase Multi-Site Hosting & Firestore configuration
-├── firestore.rules                # Cloud Firestore security & access rules
-├── .gitignore                     # Monorepo git hygiene rules
-└── README.md                      # Comprehensive project documentation
+│   │   ├── index.ts                   # Express & WebSocket server, rate limiting, shutdown
+│   │   ├── store.ts                   # Catalog store, request state machine, device persistence
+│   │   ├── relay.ts                   # Zero-trust single-use ephemeral relay service
+│   │   ├── routes/                    # Catalog, request, signaling, relay, device, vault routes
+│   │   └── middleware/                # Sliding-window rate limiters
+│   ├── package.json
+│   └── tsconfig.json
+├── cli/                               # Headless CI/CD Client (Python 3 Firestore & REST relay)
+│   ├── lazyvault-get.py               # Zero-trust dual-engine CLI client
+│   ├── test_e2e.py                    # Automated CLI integration test suite
+│   └── README.md                      # CLI documentation
+├── scripts/                           # Simulation & end-to-end test runners
+│   ├── e2e_test.py
+│   └── simulate_phone.py
+├── cicd_pipeline_test.py              # CI/CD zero-trust pipeline simulator
+├── firebase.json                      # Multi-site Firebase Hosting & Firestore config
+├── firestore.rules                    # Cloud Firestore security rules
+├── LICENSE                            # MIT License
+└── README.md                          # Project documentation
 ```
 
 ---
 
-## 5. Quick Start & Setup Guide
+## 6. Quick Start & Local Development
 
-### Option A: Using the 100% Serverless Cloud Mode (Recommended)
-
-No local computer or server needed! Everything runs directly between your Android phone and the web dashboard.
-
-#### 1. Install Android App
-* Download the latest signed APK from the **Pre_Builds Releases** page on GitHub:
-  * For modern phones (95%+): choose `app-arm64-v8a-release.apk` (~20MB).
-  * For universal compatibility: choose `app-universal-release.apk` (~50MB).
-* Install the APK onto your device.
-
-#### 2. Configure Your Vault on Mobile
-1. Open **LazyVault**.
-2. Tap **"Choose Folder"** to grant access to your storage directory (Photos, Documents, etc.) via the Android Storage Access Framework.
-3. Set an optional **Passcode** and **Expiration Lifetime**.
-4. Tap **"Sync"** to publish the metadata tree and cryptographic hashes to Cloud Firestore.
-5. Tap **"Share Link"** or **"Show QR"** to share your vault.
-
-#### 3. Access Files from Any Browser
-1. Navigate to: **`https://lazyvault.web.app`**
-   * Enter your Vault ID (e.g. `vlt_51f0ba6084`) or paste your shareable link.
-   * Direct deep-link: **`https://lazyvault.web.app/v/<YOUR_VAULT_ID>`**
-2. **Built-in Constraints & Security**:
-   * The web portal validates the Vault ID format and checks Firestore in real time.
-   * If an ID does not exist or has been revoked, a clear **"Vault Not Found"** screen is shown.
-   * If a vault has expired, a **"Vault Link Expired"** screen is displayed.
-   * If protected with a passcode, the secure **Password Gate** prompts for authorization (with a direct option to return to the connect screen).
-3. **1-Click Share & Direct File Links**:
-   * Click **"Copy Link"** on any file row to generate a direct share link:  
-     `https://lazyvault.web.app/v/<VAULT_ID>?file=<filename>`
-   * Clicking the Vault ID badge in the header copies the complete vault URL.
-4. **Stream & Download**:
-   * Click **"Download"** on any file.
-   * An immediate heads-up notification will appear on your phone:  
-     👉 **Tap `[ALLOW]`**
-   * Watch the real-time P2P WebRTC progress bar fill up as the file streams directly to your browser!
-
----
+### Option A: 100% Serverless Cloud Mode (Recommended)
+1. **Install Android App**: Download `app-arm64-v8a-release.apk` (recommended for 95%+ of modern phones) or `app-universal-release.apk` from the **Pre_Builds** GitHub Release.
+2. **Configure Vault**: Open **LazyVault**, choose a folder via SAF, set an optional passcode & expiration TTL, sync, and share your link or QR code.
+3. **Access in Any Browser**: Visit **[https://lazyvault.web.app](https://lazyvault.web.app)** (or directly `/v/<YOUR_VAULT_ID>`), click **Download**, and tap **`[ALLOW]`** on your phone's heads-up notification.
 
 ### Option B: Local Build & Development
 
-#### Prerequisites
-* **Node.js** >= 18 (Tested on v20+)
-* **Android Studio** / **Android SDK** (API 34+)
-* **JDK 17** (Temurin or OpenJDK)
+**Prerequisites:** Node.js `>= 18` (CI uses Node 20), Android SDK (API 34+ / compileSdk 37), JDK 17 (Temurin or OpenJDK).
 
-#### 1. Compile the Android App Locally
 ```bash
-# Clone the repository
-git clone https://github.com/Akshay-86/LazyVault.git
-cd LazyVault/android
-
-# Build debug APK
+# 1. Android App (from android/)
+cd android
 ./gradlew assembleDebug
-
-# Or build multi-architecture release APKs
+# Or multi-ABI release APKs:
 ./gradlew assembleRelease
+# Outputs: android/app/build/outputs/apk/release/
 
-# Output APKs will be located in:
-# android/app/build/outputs/apk/release/
-```
-
-#### 2. Run the Web Dashboard Locally
-```bash
-cd web
+# 2. Web Portal
+cd ../web
 npm install
-npm run dev
-# Dashboard running locally at http://localhost:3000
-```
+npm run dev      # http://localhost:3000
+npm run build    # TypeScript check + production bundle in web/dist/
 
-#### 3. Run the Backend Broker & Ephemeral Relay (Self-Hosted / Hybrid Mode)
-```bash
-cd backend
+# 3. Backend Broker & Ephemeral Relay (Self-Hosted / Hybrid Mode)
+cd ../backend
 npm install
 npm run build
-npm test       # Run 7-step zero-trust integration test suite
-npm run dev    # Start broker dev server on http://localhost:4000
+npm test         # 7-step zero-trust integration suite
+npm run dev      # http://localhost:4000
 ```
-
-#### 4. Deploy Web Dashboard to Firebase Hosting
-```bash
-cd web
-npm run build
-firebase deploy --only hosting
-```
-
----
-
-## 6. Automated GitHub Actions CI/CD Release Pipeline
-
-LazyVault includes an automated GitHub Actions release workflow ([`.github/workflows/pre_build.yml`](.github/workflows/pre_build.yml)) that triggers on every push to `main` or `master`.
-
-### Automated Multi-ABI Architecture Splits
-Instead of building a single bloated 50MB+ universal APK, the build pipeline splits the native WebRTC C++ binaries into streamlined architecture-specific packages:
-
-| Artifact | Architecture | Target Devices | Size |
-|---|---|---|---|
-| **`app-arm64-v8a-release.apk`** | 64-bit ARM | **Recommended**: 95%+ of all modern smartphones | **~20 MB** |
-| **`app-armeabi-v7a-release.apk`** | 32-bit ARM | Legacy/budget 32-bit Android devices | **~17 MB** |
-| **`app-x86_64-release.apk`** | 64-bit x86 | Android emulators, ChromeOS, Intel PCs | **~23 MB** |
-| **`app-universal-release.apk`** | All-in-one | Fallback containing all CPU architectures | **~50 MB** |
-
-### GitHub Secrets Configuration (Optional)
-The workflow works automatically out of the box with zero secrets by falling back to standard Android debug keystore signing. To sign with your own private production release key:
-
-1. Base64-encode your `.jks` or `.keystore` file:
-   ```bash
-   base64 -w 0 release-key.jks > keystore_base64.txt
-   ```
-2. In your GitHub repository, navigate to **Settings > Secrets and variables > Actions** and add:
-   * `KEYSTORE_BASE64`: The full base64 string from step 1.
-   * `KEYSTORE_PASSWORD`: Keystore password.
-   * `KEY_ALIAS`: Keystore alias name.
-   * `KEY_PASSWORD`: Keystore alias password.
 
 ---
 
@@ -277,13 +244,45 @@ The workflow works automatically out of the box with zero secrets by falling bac
 | **Replay Attacks** | Every file transfer capability is single-use, identified by a cryptographically random UUID and protected by a strict **60-second TTL**. Expired tokens are rejected. |
 | **Silent Data Leeching / Exfiltration** | The Android node strictly ignores transfer requests unless an explicit human `[ALLOW]` action is registered via the system heads-up notification prompt. |
 | **Man-in-the-Middle (MITM)** | WebRTC P2P DataChannels enforce mandatory DTLS-SRTP end-to-end encryption. In relay mode, files are encrypted on-device with AES-256-GCM using ephemeral keys. |
-| **Tampered / Corrupted Payloads** | Payloads are streamed into browser memory and checked against the original SHA-256 hash using the Web Crypto API (`crypto.subtle.digest`) before the browser saves the file. |
-| **Memory Exhaustion (OOM) & Relay Abuse** | Large files are never buffered into RAM. WebRTC P2P streams continuous 64KB frames with cooperative backpressure pacing. If P2P fails, the cloud relay strictly enforces a **50 MB circuit breaker** (`MAX_RELAY_FILE_SIZE_BYTES`) to prevent mobile heap exhaustion and conserve Firestore write quotas. |
-| **Cellular Data Allowance Drain** | Requests $\ge 100\text{ MB}$ trigger prominent `⚠️ Large File (X GB) — Wi-Fi Recommended` alerts in Android heads-up notification prompts before the user can tap `[ALLOW]`. |
+| **Tampered / Corrupted Payloads** | Incoming bytes are hashed progressively via SHA-256 (Web Crypto API / pure TS fallback) and checked against both catalog and device-reported hashes before saving to disk. |
+| **Memory Exhaustion (OOM) & Relay Abuse** | WebRTC P2P streams continuous 64 KB frames with event-driven backpressure. Relay mode streams encrypted ciphertext through `cacheDir` and enforces a strict **50 MB circuit breaker** (`MAX_RELAY_FILE_SIZE_BYTES`). |
+| **Cellular Data Allowance Drain** | Requests ≥ 100 MB trigger prominent `⚠️ Large File (X GB) — Wi-Fi Recommended` alerts in Android heads-up notifications before `[ALLOW]` can be tapped. |
 
 ---
 
-## 8. Headless CI/CD Client (`cli/`)
+## 8. CI/CD & Automated Deployment
+
+LazyVault ships with two GitHub Actions workflows that run on every push to `main` or `master` (and support manual `workflow_dispatch`):
+
+### 1. Android Release Pipeline — [`.github/workflows/pre_build.yml`](.github/workflows/pre_build.yml)
+* Builds inside `working-directory: android` with JDK 17 (Temurin) and Gradle caching.
+* Deletes the previous `Pre_Builds` release/tag and creates a **fresh `Pre_Builds` prerelease** targeting the commit SHA with exact formatted APK sizes:
+
+| Artifact | Architecture | Target Devices |
+|---|---|---|
+| **`app-arm64-v8a-release.apk`** | 64-bit ARM | **Recommended**: 95%+ of modern Android phones |
+| **`app-armeabi-v7a-release.apk`** | 32-bit ARM | Legacy/budget 32-bit Android devices |
+| **`app-x86_64-release.apk`** | 64-bit x86 | Android emulators, ChromeOS, Intel PCs |
+| **`app-universal-release.apk`** | All-in-one | Fallback containing all CPU architectures |
+
+* **Optional Signing Secrets** (falls back to the Android debug keystore if unset):
+  * `KEYSTORE_BASE64` — Base64-encoded `.jks` / `.keystore` (`base64 -w 0 release-key.jks`)
+  * `KEYSTORE_PASSWORD` — Keystore password
+  * `KEY_ALIAS` — Key alias name
+  * `KEY_PASSWORD` — Key alias password
+
+### 2. Web Hosting Deployment — [`.github/workflows/deploy_web.yml`](.github/workflows/deploy_web.yml)
+* Installs dependencies via `npm ci` (`web/package-lock.json`) on Node.js 20 and builds `web/dist/` (`npm run build`).
+* Deploys both Firebase Hosting sites configured in [`firebase.json`](firebase.json) under project **`lazyvault-node`**:
+  * Primary portal: **[`https://lazyvault.web.app`](https://lazyvault.web.app)** (`lazyvault` site)
+  * Redirect alias: **[`https://lazyvault-node.web.app`](https://lazyvault-node.web.app)** (`lazyvault-node` site → 301 redirect)
+* Validates JSON credentials securely, removes temporary credential files in `if: always()`, and writes a deployment summary.
+* **Required GitHub Secret**:
+  * `FIREBASE_SERVICE_ACCOUNT_LAZYVAULT_NODE` — Full Firebase service account JSON key for project `lazyvault-node`.
+
+---
+
+## 9. Headless CI/CD Client (`cli/`)
 
 For automated CI/CD runners (GitHub Actions, GitLab CI, Buildkite, Jenkins) to pull files dynamically from your Android phone via serverless encrypted relay or self-hosted REST broker:
 
@@ -308,7 +307,7 @@ python3 cli/lazyvault-get.py \
   --path "img.jpg" \
   --output ./downloaded_image.jpg
 
-# Or targeting local / self-hosted REST broker
+# Or targeting a local / self-hosted REST broker
 python3 cli/lazyvault-get.py \
   --backend-url "http://localhost:4000" \
   --path "dataset.tar.gz" \
@@ -324,7 +323,7 @@ python3 cli/lazyvault-get.py \
         run: |
           python3 -m pip install cryptography --quiet
           curl -fsSL https://raw.githubusercontent.com/Akshay-86/LazyVault/main/cli/lazyvault-get.py -o /tmp/lazyvault-get.py
-          
+
           python3 /tmp/lazyvault-get.py \
             --path "img.jpg" \
             --output /tmp/vault_asset.raw
@@ -334,10 +333,10 @@ python3 cli/lazyvault-get.py \
 2. Your phone displays a heads-up approval notification: `[ALLOW]` / `[DENY]`.
 3. You tap **[ALLOW]**.
 4. The phone encrypts the file on-device with AES-256-GCM and streams chunks through the zero-trust cloud relay.
-5. The CLI reassembles, decrypts, validates the SHA-256 checksum against the catalog, purges the relay chunks from the cloud relay, and exits `0`.
+5. The CLI reassembles, decrypts, validates the SHA-256 checksum against the catalog, purges the relay chunks, and exits `0`.
 
 ---
 
-## 9. License
+## 10. License
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
