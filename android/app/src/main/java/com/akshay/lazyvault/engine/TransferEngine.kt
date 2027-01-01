@@ -10,7 +10,7 @@ import com.akshay.lazyvault.storage.VaultPreferences
 import com.akshay.lazyvault.storage.VaultStorageManager
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
-import io.webrtc.*
+import org.webrtc.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

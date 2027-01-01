@@ -19,7 +19,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
         }
     }
 
@@ -73,6 +73,11 @@ android {
     buildFeatures {
         compose = true
     }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
 }
 
 dependencies {
@@ -109,8 +114,8 @@ dependencies {
     // QR Code Generator (ZXing core - offline QR bitmap)
     implementation("com.google.zxing:core:3.5.3")
 
-    // Google WebRTC Android SDK (Maven Central)
-    implementation("io.dyte:webrtc:0.120.2")
+    // WebRTC Android SDK (Maven Central, 16 KB page-size aligned for arm64-v8a & x86_64)
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)

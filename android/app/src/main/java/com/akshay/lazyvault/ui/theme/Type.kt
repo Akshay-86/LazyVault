@@ -2,14 +2,33 @@ package com.akshay.lazyvault.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.akshay.lazyvault.R
 
-val DisplayFontFamily: FontFamily = FontFamily.SansSerif
-val BodyFontFamily: FontFamily = FontFamily.SansSerif
-val MonoFontFamily: FontFamily = FontFamily.Monospace
+/**
+ * Bundled offline Material 3 Expressive (M3E) fonts matching the web portal:
+ * - Google Sans Flex (OFL, static TTFs 400..800 for consistent rendering across OEM skins & API 26+)
+ * - JetBrains Mono (OFL, static TTFs 400..600 for Vault IDs, hashes, paths, and monospace counters)
+ */
+private val GoogleSansFlexFontFamily = FontFamily(
+    Font(R.font.google_sans_flex_regular, FontWeight.Normal),
+    Font(R.font.google_sans_flex_medium, FontWeight.Medium),
+    Font(R.font.google_sans_flex_semibold, FontWeight.SemiBold),
+    Font(R.font.google_sans_flex_bold, FontWeight.Bold),
+    Font(R.font.google_sans_flex_extrabold, FontWeight.ExtraBold),
+)
+
+val DisplayFontFamily: FontFamily = GoogleSansFlexFontFamily
+val BodyFontFamily: FontFamily = GoogleSansFlexFontFamily
+val MonoFontFamily: FontFamily = FontFamily(
+    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+    Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
+)
 
 /**
  * Reusable tabular numerals styling for metrics, sizes, timestamps, and counters.
