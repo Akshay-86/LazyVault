@@ -8,9 +8,12 @@ import com.akshay.lazyvault.data.ConnectedClient
 import com.akshay.lazyvault.ui.theme.LazyVaultThemeState
 import com.akshay.lazyvault.ui.theme.ThemeMode
 import com.akshay.lazyvault.ui.theme.ThemePreset
+import com.akshay.lazyvault.update.AppUpdateState
+import com.akshay.lazyvault.update.UpdateChannel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 const val LARGE_FILE_THRESHOLD_BYTES: Long = 100L * 1024L * 1024L // 100 MB
 
@@ -111,6 +114,7 @@ data class VaultUiState(
     val backendUrl: String = "",
     val fcmStatus: String = "Pending",
     val themeSettings: LazyVaultThemeState = LazyVaultThemeState(),
+    val appUpdate: AppUpdateState = AppUpdateState(),
     val activeDialog: VaultDialog = VaultDialog.None,
 ) {
     val displayShareUrl: String
@@ -212,6 +216,15 @@ interface VaultUiActions {
     fun onDynamicColorChange(enabled: Boolean)
     fun onThemePresetChange(preset: ThemePreset)
 
+    // App Updates
+    fun onCheckForUpdates()
+    fun onDownloadOrInstallUpdate()
+    fun onCancelUpdateDownload()
+    fun onUpdateChannelChange(channel: UpdateChannel)
+    fun onAutoCheckUpdatesChange(enabled: Boolean)
+    fun onDismissUpdateDialog()
+    fun onOpenReleasePage(url: String)
+
     // Dialog dismissal
     fun onDismissDialog()
 }
@@ -294,4 +307,45 @@ fun formatRelativeSeconds(secondsAgo: Long): String = when {
     secondsAgo < 60L -> "${secondsAgo}s ago"
     secondsAgo < 3600L -> "${secondsAgo / 60L}m ago"
     else -> "${secondsAgo / 3600L}h ago"
+}
+
+fun formatPublishedDate(isoString: String?): String? {
+    if (isoString.isNullOrBlank()) return null
+    val patterns = listOf(
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+    )
+    for (pattern in patterns) {
+        val parsed = runCatching {
+            SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(isoString)
+        }.getOrNull()
+        if (parsed != null) {
+            return SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(parsed)
+        }
+    }
+    return isoString.take(10).takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+}
+
+fun cleanReleaseNotes(raw: String?, maxLines: Int = 14): String {
+    if (raw.isNullOrBlank()) return ""
+    val cleanedLines = raw
+        .replace("\r\n", "\n")
+        .replace(Regex("```[\\s\\S]*?```"), "")
+        .lines()
+        .map { line ->
+            line.trim()
+                .replace(Regex("^#{1,6}\\s+"), "")
+                .replace(Regex("^[-*]\\s+"), "• ")
+                .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
+                .replace(Regex("\\*([^*]+)\\*"), "$1")
+                .replace("`", "")
+                .trim()
+        }
+        .filter { it.isNotEmpty() && !it.startsWith("---") }
+    if (cleanedLines.isEmpty()) return ""
+    val truncated = cleanedLines.take(maxLines)
+    val suffix = if (cleanedLines.size > maxLines) "\n…" else ""
+    return truncated.joinToString("\n") + suffix
 }

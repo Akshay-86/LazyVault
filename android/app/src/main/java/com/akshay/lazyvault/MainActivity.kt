@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -127,6 +128,8 @@ import com.akshay.lazyvault.ui.theme.PillShape
 import com.akshay.lazyvault.ui.theme.ThemeMode
 import com.akshay.lazyvault.ui.theme.ThemePreset
 import com.akshay.lazyvault.ui.theme.extendedColors
+import com.akshay.lazyvault.update.UpdateChannel
+import com.akshay.lazyvault.update.UpdateManager
 import com.akshay.lazyvault.worker.CatalogIndexWorker
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.zxing.BarcodeFormat
@@ -156,6 +159,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var prefs: VaultPreferences
     private lateinit var storageManager: VaultStorageManager
     private lateinit var firebaseVaultManager: FirebaseVaultManager
+    private lateinit var updateManager: UpdateManager
     private val apiClient = VaultApiClient()
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
@@ -476,6 +480,47 @@ class MainActivity : ComponentActivity() {
             updateThemeSettings { it.copy(seedPreset = preset, dynamicColor = false, customSeedHex = null) }
         }
 
+        override fun onCheckForUpdates() {
+            updateManager.checkForUpdates(manual = true)
+        }
+
+        override fun onDownloadOrInstallUpdate() {
+            if (updateManager.state.value.isDownloaded) {
+                updateManager.installDownloadedApk(this@MainActivity)
+            } else {
+                updateManager.downloadAndInstall()
+            }
+        }
+
+        override fun onCancelUpdateDownload() {
+            updateManager.cancelDownload()
+        }
+
+        override fun onUpdateChannelChange(channel: UpdateChannel) {
+            updateManager.setChannel(channel)
+        }
+
+        override fun onAutoCheckUpdatesChange(enabled: Boolean) {
+            updateManager.setAutoCheck(enabled)
+        }
+
+        override fun onDismissUpdateDialog() {
+            updateManager.dismissDialog()
+        }
+
+        override fun onOpenReleasePage(url: String) {
+            val safeUrl = url.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: UpdateManager.RELEASES_PAGE_URL
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, safeUrl.toUri()).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            }.onFailure {
+                showMessage("Could not open releases page in browser")
+            }
+        }
+
         override fun onDismissDialog() {
             qrJob?.cancel()
             _uiState.update { it.copy(activeDialog = VaultDialog.None) }
@@ -489,6 +534,7 @@ class MainActivity : ComponentActivity() {
         prefs = VaultPreferences(this)
         storageManager = VaultStorageManager(this)
         firebaseVaultManager = FirebaseVaultManager(this)
+        updateManager = UpdateManager(applicationContext, scope)
         VaultNotificationManager.createNotificationChannels(this)
         runCatching {
             (getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler)?.cancelAll()
@@ -519,7 +565,19 @@ class MainActivity : ComponentActivity() {
             backendUrl = prefs.backendUrl,
             fcmStatus = if (!prefs.fcmToken.isNullOrEmpty()) "Ready" else "Pending",
             themeSettings = initialTheme,
+            appUpdate = updateManager.state.value,
         )
+
+        scope.launch {
+            updateManager.state.collect { updateState ->
+                _uiState.update { it.copy(appUpdate = updateState) }
+            }
+        }
+        scope.launch {
+            updateManager.messages.collect { message ->
+                showMessage(message)
+            }
+        }
 
         setContent {
             val state by _uiState.collectAsState()
@@ -564,10 +622,15 @@ class MainActivity : ComponentActivity() {
         if (cachedFiles.isEmpty()) {
             performCatalogIndexing()
         }
+
+        if (updateManager.state.value.autoCheckOnLaunch) {
+            updateManager.checkForUpdates(manual = false)
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        updateManager.resumePendingInstallIfAllowed(this)
         _uiState.update {
             it.copy(
                 hasNotificationPermission = hasNotificationPermission(),

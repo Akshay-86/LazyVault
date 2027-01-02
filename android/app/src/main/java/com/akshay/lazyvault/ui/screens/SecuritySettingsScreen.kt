@@ -1,12 +1,19 @@
 package com.akshay.lazyvault.ui.screens
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,29 +28,41 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -59,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,9 +91,13 @@ import com.akshay.lazyvault.ui.components.M3ConnectedOption
 import com.akshay.lazyvault.ui.components.M3ExpressiveSwitch
 import com.akshay.lazyvault.ui.components.M3PillBadge
 import com.akshay.lazyvault.ui.components.M3SectionCard
+import com.akshay.lazyvault.ui.components.M3ShapeAnimation
 import com.akshay.lazyvault.ui.components.M3ShapeBadge
 import com.akshay.lazyvault.ui.state.VaultUiActions
 import com.akshay.lazyvault.ui.state.VaultUiState
+import com.akshay.lazyvault.ui.state.cleanReleaseNotes
+import com.akshay.lazyvault.ui.state.formatFileSize
+import com.akshay.lazyvault.ui.state.formatPublishedDate
 import com.akshay.lazyvault.ui.theme.M3OrganicShape
 import com.akshay.lazyvault.ui.theme.MonoCodeStyle
 import com.akshay.lazyvault.ui.theme.PillShape
@@ -82,6 +106,9 @@ import com.akshay.lazyvault.ui.theme.ThemePreset
 import com.akshay.lazyvault.ui.theme.extendedColors
 import com.akshay.lazyvault.ui.theme.shapeFor
 import com.akshay.lazyvault.ui.theme.tabularNums
+import com.akshay.lazyvault.update.AppUpdateState
+import com.akshay.lazyvault.update.UpdateChannel
+import com.akshay.lazyvault.update.UpdateManager
 
 /**
  * Pure Material 3 Expressive (M3E) Security, Background Node & Theme Appearance screen.
@@ -653,6 +680,620 @@ fun SecuritySettingsScreen(
                         }
                     }
                 }
+            }
+        }
+        // Section 4: App Updates
+        item(key = "section_updates_label") {
+            SectionEyebrow("APP UPDATES")
+        }
+
+        item(key = "card_app_updates") {
+            AppUpdatesCard(
+                appUpdate = state.appUpdate,
+                actions = actions,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppUpdatesCard(
+    appUpdate: AppUpdateState,
+    actions: VaultUiActions,
+) {
+    val cs = MaterialTheme.colorScheme
+    val ext = MaterialTheme.extendedColors
+    val info = appUpdate.updateInfo
+    val versionLabel = "v${appUpdate.currentVersionName.removePrefix("v").removePrefix("V")}"
+    val hasActionableUpdate = appUpdate.isUpdateAvailable || appUpdate.isDownloaded
+    val hasDownloadableBuild = info?.apkUrl != null && (hasActionableUpdate || appUpdate.isDevBuild)
+
+    val statusBadge: Pair<String, M3BadgeTone> = when {
+        appUpdate.isDownloading -> "Downloading" to M3BadgeTone.Info
+        appUpdate.isDownloaded -> "Ready to install" to M3BadgeTone.Success
+        appUpdate.isUpdateAvailable -> "Update available" to M3BadgeTone.Success
+        appUpdate.isChecking -> "Checking" to M3BadgeTone.Info
+        appUpdate.errorMessage != null -> "Error" to M3BadgeTone.Error
+        appUpdate.isDevBuild && appUpdate.channel == UpdateChannel.PRE_BUILDS -> "Dev build" to M3BadgeTone.Warning
+        appUpdate.lastCheckedAtMillis != null -> "Up to date" to M3BadgeTone.SurfaceHigh
+        else -> appUpdate.channel.label to M3BadgeTone.SurfaceHigh
+    }
+    val showStatusDot = appUpdate.isDownloading || appUpdate.isChecking
+
+    val badgeTone = when {
+        hasActionableUpdate -> M3BadgeTone.Success
+        appUpdate.isDownloading || appUpdate.isChecking -> M3BadgeTone.Info
+        appUpdate.errorMessage != null -> M3BadgeTone.Error
+        appUpdate.isDevBuild && appUpdate.channel == UpdateChannel.PRE_BUILDS -> M3BadgeTone.Warning
+        else -> M3BadgeTone.Primary
+    }
+
+    val badgeIcon = when {
+        appUpdate.isDownloaded -> Icons.Rounded.DownloadDone
+        appUpdate.isUpdateAvailable -> Icons.Rounded.NewReleases
+        else -> Icons.Rounded.SystemUpdate
+    }
+
+    val releasePageUrl = info?.htmlUrl ?: UpdateManager.RELEASES_PAGE_URL
+
+    M3SectionCard(contentPadding = PaddingValues(20.dp)) {
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            M3ShapeBadge(
+                shape = M3OrganicShape.Cookie9,
+                morphTo = M3OrganicShape.Flower,
+                size = 44.dp,
+                tone = badgeTone,
+                active = hasActionableUpdate,
+                animate = if (appUpdate.isChecking) M3ShapeAnimation.SpinSlow else M3ShapeAnimation.None,
+            ) {
+                Icon(
+                    imageVector = badgeIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "App Updates",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = cs.onSurface,
+                )
+                Text(
+                    text = appUpdate.statusMessage ?: "Version $versionLabel",
+                    style = MaterialTheme.typography.bodySmall.tabularNums(),
+                    color = cs.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            M3PillBadge(
+                text = statusBadge.first,
+                tone = statusBadge.second,
+                showPulseDot = showStatusDot,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Installed version + Commit SHA pills
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            M3PillBadge(
+                text = versionLabel,
+                tone = M3BadgeTone.SurfaceHigh,
+                tabularNums = true,
+            )
+            if (appUpdate.currentCommitSha.isNotBlank()) {
+                Surface(
+                    shape = PillShape,
+                    color = cs.surfaceContainerHigh,
+                    contentColor = cs.onSurfaceVariant,
+                ) {
+                    Text(
+                        text = appUpdate.currentCommitSha,
+                        style = MonoCodeStyle.copy(
+                            fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                        ).tabularNums(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // Channel selector
+        M3ConnectedButtonGroup(
+            options = listOf(
+                M3ConnectedOption(UpdateChannel.PRE_BUILDS, UpdateChannel.PRE_BUILDS.label, Icons.Rounded.Science),
+                M3ConnectedOption(UpdateChannel.STABLE, UpdateChannel.STABLE.label, Icons.Rounded.Verified),
+            ),
+            selected = appUpdate.channel,
+            onSelect = actions::onUpdateChannelChange,
+            fillMaxWidth = true,
+            compact = true,
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        // Auto-check toggle
+        M3ExpressiveSwitch(
+            checked = appUpdate.autoCheckOnLaunch,
+            onCheckedChange = actions::onAutoCheckUpdatesChange,
+            label = "Auto-check on launch",
+            description = "Silently check ${appUpdate.channel.label} when LazyVault opens.",
+        )
+
+        // Unknown-apps permission hint
+        AnimatedVisibility(
+            visible = appUpdate.needsUnknownSourcesPermission,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = ext.warningContainer,
+                contentColor = ext.onWarningContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            ) {
+                Text(
+                    text = "Allow LazyVault to install unknown apps in system settings. Installation will resume automatically when you return.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.onWarningContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        // Inline error banner with Retry
+        AnimatedVisibility(
+            visible = !appUpdate.errorMessage.isNullOrBlank(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            val errorText = appUpdate.errorMessage.orEmpty()
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = cs.errorContainer,
+                contentColor = cs.onErrorContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = if (hasActionableUpdate) {
+                            actions::onDownloadOrInstallUpdate
+                        } else {
+                            actions::onCheckForUpdates
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = "Retry",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onErrorContainer,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Expandable inline What's New panel
+        AnimatedVisibility(
+            visible = info != null && hasDownloadableBuild,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            if (info != null) {
+                val notes = remember(info.releaseNotes) { cleanReleaseNotes(info.releaseNotes) }
+                val publishedLabel = remember(info.publishedAt) { formatPublishedDate(info.publishedAt) }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cs.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NewReleases,
+                                contentDescription = null,
+                                tint = if (hasActionableUpdate) ext.success else cs.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = info.displayTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold).tabularNums(),
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (!info.targetAbi.isNullOrBlank()) {
+                                M3PillBadge(
+                                    text = info.targetAbi,
+                                    tone = M3BadgeTone.Primary,
+                                    tabularNums = true,
+                                )
+                            }
+                            if (info.apkSizeBytes > 0L) {
+                                M3PillBadge(
+                                    text = formatFileSize(info.apkSizeBytes),
+                                    tone = M3BadgeTone.SurfaceHigh,
+                                    tabularNums = true,
+                                )
+                            }
+                            if (!publishedLabel.isNullOrBlank()) {
+                                M3PillBadge(
+                                    text = publishedLabel,
+                                    tone = M3BadgeTone.SurfaceHigh,
+                                    tabularNums = true,
+                                )
+                            }
+                        }
+
+                        if (!info.apkName.isNullOrBlank()) {
+                            Text(
+                                text = info.apkName,
+                                style = MonoCodeStyle.copy(
+                                    fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                                ).tabularNums(),
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (notes.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "What's New",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.primary,
+                                )
+                                Text(
+                                    text = notes,
+                                    style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Download progress bar
+        AnimatedVisibility(
+            visible = appUpdate.isDownloading,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val progress = appUpdate.downloadProgress
+                val bytesLabel = when {
+                    appUpdate.totalBytes > 0L ->
+                        "${formatFileSize(appUpdate.downloadedBytes)} / ${formatFileSize(appUpdate.totalBytes)}"
+                    appUpdate.downloadedBytes > 0L ->
+                        formatFileSize(appUpdate.downloadedBytes)
+                    else -> "Preparing download…"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = bytesLabel,
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = cs.onSurfaceVariant,
+                    )
+                    if (progress != null) {
+                        Text(
+                            text = "${(progress * 100f).toInt().coerceIn(0, 100)}%",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold).tabularNums(),
+                            color = cs.primary,
+                        )
+                    }
+                }
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(PillShape),
+                        color = cs.primary,
+                        trackColor = cs.surfaceContainerHighest,
+                        strokeCap = StrokeCap.Round,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(PillShape),
+                        color = cs.primary,
+                        trackColor = cs.surfaceContainerHighest,
+                        strokeCap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Primary action row
+        when {
+            appUpdate.isDownloading -> {
+                FilledTonalButton(
+                    onClick = actions::onCancelUpdateDownload,
+                    shape = PillShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurface,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Cancel Download", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+
+            appUpdate.isDownloaded -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = actions::onDownloadOrInstallUpdate,
+                        shape = PillShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.success,
+                            contentColor = ext.onSuccess,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Install Update", style = MaterialTheme.typography.labelLarge)
+                    }
+                    FilledTonalButton(
+                        onClick = actions::onCheckForUpdates,
+                        enabled = !appUpdate.isChecking,
+                        shape = PillShape,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Check for updates",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            appUpdate.isUpdateAvailable -> {
+                val sizeSuffix = info?.apkSizeBytes?.takeIf { it > 0L }?.let {
+                    " (${formatFileSize(it)})"
+                }.orEmpty()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = actions::onDownloadOrInstallUpdate,
+                        shape = PillShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.success,
+                            contentColor = ext.onSuccess,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Download$sizeSuffix",
+                            style = MaterialTheme.typography.labelLarge.tabularNums(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = actions::onCheckForUpdates,
+                        enabled = !appUpdate.isChecking,
+                        shape = PillShape,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Check for updates",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            appUpdate.isDevBuild && info?.apkUrl != null -> {
+                val sizeSuffix = info.apkSizeBytes.takeIf { it > 0L }?.let {
+                    " (${formatFileSize(it)})"
+                }.orEmpty()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = actions::onCheckForUpdates,
+                        enabled = !appUpdate.isChecking,
+                        shape = PillShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        if (appUpdate.isChecking) {
+                            CircularProgressIndicator(
+                                color = cs.onPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Checking…", style = MaterialTheme.typography.labelLarge)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Check", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = actions::onDownloadOrInstallUpdate,
+                        shape = PillShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Download$sizeSuffix",
+                            style = MaterialTheme.typography.labelLarge.tabularNums(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                Button(
+                    onClick = actions::onCheckForUpdates,
+                    enabled = !appUpdate.isChecking,
+                    shape = PillShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    if (appUpdate.isChecking) {
+                        CircularProgressIndicator(
+                            color = cs.onPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Checking for Updates…", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Check for Updates", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        // Subtle GitHub Releases link pill
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            TextButton(
+                onClick = { actions.onOpenReleasePage(releasePageUrl) },
+                shape = PillShape,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "GitHub Releases",
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
         }
     }

@@ -4,6 +4,32 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+val buildCommitSha: String = providers.environmentVariable("GITHUB_SHA")
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.take(7)
+    ?.lowercase()
+    ?.takeIf { it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
+    ?: run {
+        try {
+            val gitExec = providers.exec {
+                workingDir(rootProject.projectDir)
+                commandLine("git", "rev-parse", "--short=7", "HEAD")
+                isIgnoreExitValue = true
+            }
+            val exitCode = gitExec.result.get().exitValue
+            val output = gitExec.standardOutput.asText.get().trim().lowercase()
+            if (exitCode == 0 && output.matches(Regex("[0-9a-f]{7,40}"))) {
+                output.take(7)
+            } else {
+                "local"
+            }
+        } catch (_: Exception) {
+            "local"
+        }
+    }
+
 android {
     namespace = "com.akshay.lazyvault"
     compileSdk {
@@ -16,6 +42,7 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+        buildConfigField("String", "BUILD_COMMIT_SHA", "\"$buildCommitSha\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -72,6 +99,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         jniLibs {

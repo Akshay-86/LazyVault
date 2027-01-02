@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
@@ -28,6 +33,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -40,6 +46,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -79,14 +87,19 @@ import com.akshay.lazyvault.ui.state.VaultDialog
 import com.akshay.lazyvault.ui.state.VaultExpirationPresets
 import com.akshay.lazyvault.ui.state.VaultUiActions
 import com.akshay.lazyvault.ui.state.VaultUiState
+import com.akshay.lazyvault.ui.state.cleanReleaseNotes
 import com.akshay.lazyvault.ui.state.displayFileName
 import com.akshay.lazyvault.ui.state.formatFileSize
+import com.akshay.lazyvault.ui.state.formatPublishedDate
 import com.akshay.lazyvault.ui.state.formatShortHash
 import com.akshay.lazyvault.ui.theme.BottomSheetShape
 import com.akshay.lazyvault.ui.theme.DialogShape
 import com.akshay.lazyvault.ui.theme.M3OrganicShape
 import com.akshay.lazyvault.ui.theme.MonoCodeStyle
 import com.akshay.lazyvault.ui.theme.PillShape
+import com.akshay.lazyvault.ui.theme.extendedColors
+import com.akshay.lazyvault.ui.theme.tabularNums
+import com.akshay.lazyvault.update.AppUpdateState
 
 /**
  * Convenience dispatcher hosting whichever M3E dialog or bottom sheet is active.
@@ -160,6 +173,19 @@ fun VaultDialogHost(
                 actions.onConfirmRegenerateLink()
                 actions.onDismissDialog()
             },
+        )
+    }
+
+    if (state.activeDialog == VaultDialog.None &&
+        state.appUpdate.showUpdateDialog &&
+        state.appUpdate.updateInfo != null
+    ) {
+        UpdateAvailableDialog(
+            appUpdate = state.appUpdate,
+            onDismiss = actions::onDismissUpdateDialog,
+            onPrimaryAction = actions::onDownloadOrInstallUpdate,
+            onCancelDownload = actions::onCancelUpdateDownload,
+            onOpenReleasePage = actions::onOpenReleasePage,
         )
     }
 }
@@ -695,6 +721,311 @@ fun RegenerateLinkDialog(
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text("Revoke & Regenerate", style = MaterialTheme.typography.labelLarge)
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun UpdateAvailableDialog(
+    appUpdate: AppUpdateState,
+    onDismiss: () -> Unit,
+    onPrimaryAction: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onOpenReleasePage: (String) -> Unit,
+) {
+    val info = appUpdate.updateInfo ?: return
+    val cs = MaterialTheme.colorScheme
+    val ext = MaterialTheme.extendedColors
+    val notes = remember(info.releaseNotes) { cleanReleaseNotes(info.releaseNotes, maxLines = 18) }
+    val publishedLabel = remember(info.publishedAt) { formatPublishedDate(info.publishedAt) }
+
+    val badgeTone = when {
+        appUpdate.isDownloading -> M3BadgeTone.Info
+        appUpdate.isDownloaded -> M3BadgeTone.Success
+        appUpdate.isUpdateAvailable -> M3BadgeTone.Success
+        else -> M3BadgeTone.Primary
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!appUpdate.isDownloading) onDismiss() },
+        shape = DialogShape,
+        containerColor = cs.surfaceContainerHigh,
+        tonalElevation = 0.dp,
+        icon = {
+            M3ShapeBadge(
+                shape = M3OrganicShape.Cookie12,
+                morphTo = M3OrganicShape.Flower,
+                size = 52.dp,
+                tone = badgeTone,
+                active = appUpdate.isDownloaded || appUpdate.isUpdateAvailable,
+            ) {
+                Icon(
+                    imageVector = if (appUpdate.isDownloaded) {
+                        Icons.Rounded.DownloadDone
+                    } else {
+                        Icons.Rounded.SystemUpdate
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        },
+        title = {
+            Text(
+                text = when {
+                    appUpdate.isDownloading -> "Downloading Update"
+                    appUpdate.isDownloaded -> "Ready to Install"
+                    else -> "Update Available"
+                },
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                textAlign = TextAlign.Center,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = info.displayTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold).tabularNums(),
+                    color = cs.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (!info.commitSha.isNullOrBlank()) {
+                        Surface(
+                            shape = PillShape,
+                            color = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer,
+                        ) {
+                            Text(
+                                text = info.commitSha,
+                                style = MonoCodeStyle.copy(
+                                    fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                                    fontWeight = FontWeight.SemiBold,
+                                ).tabularNums(),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    } else if (info.tagName.isNotBlank()) {
+                        M3PillBadge(
+                            text = info.tagName,
+                            tone = M3BadgeTone.Primary,
+                            tabularNums = true,
+                        )
+                    }
+                    if (!info.targetAbi.isNullOrBlank()) {
+                        M3PillBadge(
+                            text = info.targetAbi,
+                            tone = M3BadgeTone.Secondary,
+                            tabularNums = true,
+                        )
+                    }
+                    if (info.apkSizeBytes > 0L) {
+                        M3PillBadge(
+                            text = formatFileSize(info.apkSizeBytes),
+                            tone = M3BadgeTone.Surface,
+                            tabularNums = true,
+                        )
+                    }
+                }
+
+                if (!publishedLabel.isNullOrBlank()) {
+                    Text(
+                        text = "Published $publishedLabel",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = cs.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (notes.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cs.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "What's New",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.primary,
+                            )
+                            Text(
+                                text = notes,
+                                style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                if (!info.apkName.isNullOrBlank()) {
+                    Text(
+                        text = info.apkName,
+                        style = MonoCodeStyle.copy(
+                            fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                        ).tabularNums(),
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (appUpdate.isDownloading) {
+                    val progress = appUpdate.downloadProgress
+                    val bytesLabel = when {
+                        appUpdate.totalBytes > 0L ->
+                            "${formatFileSize(appUpdate.downloadedBytes)} / ${formatFileSize(appUpdate.totalBytes)}"
+                        appUpdate.downloadedBytes > 0L ->
+                            formatFileSize(appUpdate.downloadedBytes)
+                        else -> "Starting download…"
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = bytesLabel,
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = cs.onSurfaceVariant,
+                            )
+                            if (progress != null) {
+                                Text(
+                                    text = "${(progress * 100f).toInt().coerceIn(0, 100)}%",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold).tabularNums(),
+                                    color = cs.primary,
+                                )
+                            }
+                        }
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .clip(PillShape),
+                                color = cs.primary,
+                                trackColor = cs.surfaceContainerHighest,
+                                strokeCap = StrokeCap.Round,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .clip(PillShape),
+                                color = cs.primary,
+                                trackColor = cs.surfaceContainerHighest,
+                                strokeCap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                }
+
+                if (!appUpdate.errorMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = cs.errorContainer,
+                        contentColor = cs.onErrorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = appUpdate.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TextButton(
+                        onClick = { onOpenReleasePage(info.htmlUrl) },
+                        shape = PillShape,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Release Notes on GitHub",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            FilledTonalButton(
+                onClick = if (appUpdate.isDownloading) onCancelDownload else onDismiss,
+                shape = PillShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = cs.surfaceContainerHighest,
+                    contentColor = cs.onSurface,
+                ),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = if (appUpdate.isDownloading) "Cancel" else "Later",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onPrimaryAction,
+                enabled = !appUpdate.isDownloading,
+                shape = PillShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (appUpdate.isDownloaded) ext.success else cs.primary,
+                    contentColor = if (appUpdate.isDownloaded) ext.onSuccess else cs.onPrimary,
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = when {
+                        appUpdate.isDownloading -> "Downloading…"
+                        appUpdate.isDownloaded -> "Install"
+                        else -> "Update Now"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
         },
     )
